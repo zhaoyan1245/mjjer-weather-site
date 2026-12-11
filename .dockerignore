@@ -1,0 +1,10 @@
+# 只构建运行时，代码全部靠 volume 挂载；不把这些塞进 context
+data
+public
+server
+scripts
+mcp
+.env
+*.bak*
+.legacy
+.assets-bak

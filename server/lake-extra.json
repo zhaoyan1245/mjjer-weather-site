@@ -1,0 +1,12 @@
+{
+  "_note": "库外水体：不在 A 级景区库、站内暂时也没有对应页面，但确实是湖泊。账本照常收录，避免将来补录景区时从零开始攒水温。坐标取自 OSM Nominatim（type=lake），海拔取自 Open-Meteo 格点高程接口，两条都能复查，不是估的。新增条目要同时满足：是真的湖、坐标落在湖心、海拔有来源。",
+  "items": [
+    { "name": "滇池",   "lat": 24.8466, "lon": 102.7190, "elev": 1886, "adm": "云南 昆明市",   "src": "osm:nominatim + om:elevation" },
+    { "name": "洱海",   "lat": 25.7831, "lon": 100.1811, "elev": 1966, "adm": "云南 大理州",   "src": "osm:nominatim + om:elevation" },
+    { "name": "抚仙湖", "lat": 24.4937, "lon": 102.8872, "elev": 1721, "adm": "云南 玉溪市",   "src": "osm:nominatim + om:elevation" },
+    { "name": "泸沽湖", "lat": 27.7063, "lon": 100.7896, "elev": 2693, "adm": "云南/四川 交界", "src": "osm:nominatim + om:elevation" },
+    { "name": "洪泽湖", "lat": 33.3512, "lon": 118.7575, "elev": 9,    "adm": "江苏 淮安市",   "src": "osm:nominatim + om:elevation" },
+    { "name": "巢湖",   "lat": 31.5748, "lon": 117.4480, "elev": 7,    "adm": "安徽 合肥市",   "src": "osm:nominatim + om:elevation" },
+    { "name": "洞庭湖", "lat": 29.0707, "lon": 112.9573, "elev": 21,   "adm": "湖南 岳阳市",   "src": "osm:nominatim + om:elevation" }
+  ]
+}

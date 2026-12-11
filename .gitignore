@@ -1,0 +1,16 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+.DS_Store
+.tmp-zip/
+.tmp-wf/
+server/.wxcache/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# vite 临时缓存（带本地绝对路径，不该进仓库）
+vite.config.js.timestamp-*.mjs

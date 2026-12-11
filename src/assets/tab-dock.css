@@ -1,0 +1,388 @@
+/* 导航条样式：三种形态共用
+   1) 默认（.dock，手机/窄屏）：底部居中药丸条，半透明深色实底 + 细描边（不再堆玻璃材质）
+   2) .is-top（桌面/宽屏）：嵌在顶栏品牌行右侧的横向胶囊，轻描边 + 无重材质，不挡正文
+   3) .is-rail（iPhone DUO 折叠内屏）：屏幕右侧竖排
+   分层：.dock-glass(薄模糊) / .dock-glow(跟随光斑) / .dock-pill(选中) / .dock-edge(描边) / .dock-item
+
+   清晰度要点（1x 屏发虚的根因）：
+   - 不用 left:50% + translateX(-50%) 居中（奇数宽度会产生 .5px 重采样），改 margin auto
+   - 桌面不建 overflow 滚动裁剪层，避免内容被栅格化
+   - 低 dppx 收模糊半径、描边换实线
+   - :active 不做 scale，避免文字二次重采样 */
+
+.dock{
+  --dock-fs:clamp(10.5px,.5vw,12px);
+  --dock-ic:clamp(18px,.9vw,22px);
+  --dock-pad-y:clamp(7px,.46vw,9px);
+  --dock-pad-x:clamp(6px,.42vw,9px);
+  --dock-min-w:0px;
+  --dock-r:clamp(20px,1.4vw,26px);
+  --dock-blur:10px;
+  --dock-glow-r:clamp(110px,7vw,210px);
+  /* 返回按钮占位宽：12 左留白 + 56 按钮 + 4 间距 */
+  --back-slot:76px;
+  --mx:50%;
+  --my:50%;
+  --glow:0;
+
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  margin-inline:auto;
+  width:max-content;
+  z-index:900;
+  display:flex;
+  align-items:stretch;
+  gap:1px;
+  padding:var(--dock-pad-y) var(--dock-pad-x);
+  border-radius:var(--dock-r);
+  border:1px solid rgba(255,255,255,.13);
+  background:rgba(11,32,55,.86);
+  max-width:calc(100vw - 24px);
+  overflow:visible;
+  scrollbar-width:none;
+  isolation:isolate;
+  box-shadow:0 12px 30px rgba(4,16,30,.34);
+  transition:box-shadow .3s ease,border-color .3s ease;
+}
+.dock::-webkit-scrollbar{display:none}
+
+/* 薄模糊：只补一点材质感，不抢主视觉 */
+.dock-glass{
+  position:absolute;
+  inset:0;
+  z-index:0;
+  border-radius:inherit;
+  background:linear-gradient(180deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.03) 52%,rgba(255,255,255,.06) 100%);
+  -webkit-backdrop-filter:blur(var(--dock-blur)) saturate(130%);
+  backdrop-filter:blur(var(--dock-blur)) saturate(130%);
+  pointer-events:none;
+}
+
+/* 光标跟随柔光 */
+.dock-glow{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  border-radius:inherit;
+  background:
+    radial-gradient(var(--dock-glow-r) circle at var(--mx) var(--my),
+      rgba(255,255,255,.30) 0%,
+      rgba(255,255,255,.12) 34%,
+      rgba(255,255,255,0) 70%);
+  opacity:calc(var(--glow) * .8);
+  transition:opacity .36s ease;
+  pointer-events:none;
+}
+
+/* 细描边 / 内高光 */
+.dock-edge{
+  position:absolute;
+  inset:0;
+  z-index:5;
+  border-radius:inherit;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset 0 -1px 0 rgba(255,255,255,.06);
+  pointer-events:none;
+}
+
+/* 选中项后的白药丸 */
+.dock-pill{
+  position:absolute;
+  z-index:1;
+  border-radius:calc(var(--dock-r) - var(--dock-pad-y) + 2px);
+  background:linear-gradient(180deg,#ffffff 0%,#eef4fa 100%);
+  box-shadow:0 3px 10px rgba(4,16,30,.22);
+  transition:left .32s cubic-bezier(.34,.78,.2,1),
+             top .32s cubic-bezier(.34,.78,.2,1),
+             width .26s cubic-bezier(.34,.78,.2,1),
+             height .26s cubic-bezier(.34,.78,.2,1);
+  pointer-events:none;
+}
+
+.dock-item{
+  position:relative;
+  z-index:2;
+  flex:0 0 auto;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:clamp(3px,.24vw,4px);
+  min-width:var(--dock-min-w);
+  padding:var(--dock-pad-y) var(--dock-pad-x) calc(var(--dock-pad-y) - 1px);
+  border:0;
+  border-radius:calc(var(--dock-r) - var(--dock-pad-y) + 2px);
+  background:none;
+  font:inherit;
+  color:rgba(255,255,255,.90);
+  text-decoration:none;
+  cursor:pointer;
+  scroll-snap-align:center;
+  transition:color .2s ease,background-color .2s ease;
+  -webkit-tap-highlight-color:transparent;
+  isolation:isolate;
+  /* 单格宽度由 flex 分配，内容（图标 + 两字）不许反向撑开 */
+  box-sizing:border-box;
+  overflow:hidden;
+}
+.dock-item .ic{
+  width:var(--dock-ic);
+  height:var(--dock-ic);
+  transition:filter .2s ease,transform .2s ease;
+}
+.dock-label{
+  font-size:var(--dock-fs);
+  font-weight:600;
+  letter-spacing:.01em;
+  line-height:1;
+  white-space:nowrap;
+  /* 均分后单格可能只有 43px：文字再长也不许撑宽格子 */
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-decoration:none;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+}
+.dock-item.on{color:#0f3357}
+.dock-item.on .ic{filter:invert(1) brightness(.16)}
+
+/* ================= 桌面：顶部横向胶囊 =================
+   内联在顶栏品牌行右侧，不悬浮、不压正文 */
+.dock.is-top{
+  position:relative;
+  left:auto;
+  right:auto;
+  bottom:auto;
+  margin:0 0 0 auto;
+  width:auto;
+  max-width:none;
+  align-items:center;
+  gap:1px;
+  padding:3px;
+  border-radius:13px;
+  border:1px solid rgba(255,255,255,.16);
+  background:rgba(255,255,255,.09);
+  box-shadow:none;
+  overflow:visible;
+}
+.dock.is-top .dock-glass,
+.dock.is-top .dock-glow,
+.dock.is-top .dock-edge{display:none}
+.dock.is-top .dock-pill{
+  border-radius:9px;
+  background:#f4f8fc;
+  box-shadow:0 1px 3px rgba(4,16,30,.20);
+}
+.dock.is-top .dock-item{
+  flex-direction:row;
+  gap:5px;
+  min-width:0;
+  padding:5px 9px;
+  border-radius:9px;
+  color:rgba(255,255,255,.84);
+}
+.dock.is-top .dock-item .ic{width:14px;height:14px;opacity:.92}
+.dock.is-top .dock-label{font-size:12px;font-weight:500;letter-spacing:.02em}
+.dock.is-top .dock-item.on{color:#0f3357}
+.dock.is-top .dock-item.on .ic{opacity:1}
+
+/* ================= hover（桌面） ================= */
+.dock.can-hover .dock-item:hover{
+  color:#fff;
+  background-color:rgba(255,255,255,.13);
+}
+.dock.can-hover .dock-item:hover .ic{filter:none;transform:none}
+.dock.can-hover .dock-item.on:hover{background-color:transparent;color:#0f3357}
+.dock:not(.is-top).can-hover:hover .dock-edge{
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.30),
+    inset 0 -1px 0 rgba(255,255,255,.08);
+}
+
+/* 底部形态给页面留出避让空间（app.css 用 padding 简写，这里靠特异性压过去） */
+body .app{padding-bottom:calc(102px + env(safe-area-inset-bottom,0px))}
+/* 顶部形态不占正文，恢复原边距 */
+.dock-top-on body .app{padding-bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+
+/* ================= iPhone DUO / 折叠内屏：右侧竖排 ================= */
+.dock.is-rail{
+  left:auto;
+  right:calc(12px + env(safe-area-inset-right,0px));
+  top:50%;
+  bottom:auto;
+  margin-inline:0;
+  width:auto;
+  transform:translateY(-50%);
+  flex-direction:column;
+  align-items:center;
+  gap:3px;
+  padding:calc(var(--dock-pad-y) + 3px) calc(var(--dock-pad-x) - 3px);
+  border-radius:calc(var(--dock-r) + 2px);
+  max-width:72px;
+  max-height:min(80vh,700px);
+  overflow-x:hidden;
+  overflow-y:auto;
+  scroll-snap-type:y proximity;
+}
+.dock.is-rail .dock-item{
+  min-width:0;
+  width:clamp(48px,3.1vw,58px);
+  padding:clamp(9px,.64vw,11px) 0 clamp(8px,.58vw,10px);
+}
+.dock.is-rail .dock-label{font-size:clamp(9.5px,.42vw,11px)}
+
+/* 竖排时页面右侧留白，避免被导航盖住 */
+html.dock-rail body .app{padding-right:calc(90px + env(safe-area-inset-right,0px))}
+
+/* ================= 窄屏 / 触摸 ================= */
+@media(max-width:899px){
+  .dock{overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity}
+}
+
+@media(max-width:430px){
+  .dock{padding:7px 8px;border-radius:20px;gap:0}
+  .dock-item{padding:7px 6px 6px}
+  /* 字号与图标走变量，别在这里硬写——否则 380 以下那一档的 --dock-fs 会被压回去 */
+  .dock-label{font-size:var(--dock-fs)}
+  .dock-item .ic{width:var(--dock-ic);height:var(--dock-ic)}
+}
+
+/* 900–1120 的窄桌面：顶部胶囊只留图标，避免和品牌名抢地方 */
+@media(min-width:900px) and (max-width:1120px){
+  .dock.is-top .dock-label{display:none}
+  .dock.is-top .dock-item{padding:6px 8px}
+}
+
+/* 1x / 1.5x 屏：收模糊、实描边，保证不糊 */
+@media(max-resolution:1.6dppx){
+  .dock{--dock-blur:6px;border-color:rgba(255,255,255,.16)}
+  .dock.is-top{border-color:rgba(255,255,255,.20);background:rgba(255,255,255,.11)}
+}
+
+/* 减少动态效果 */
+@media(prefers-reduced-motion:reduce){
+  .dock-pill,.dock,.dock-item,.dock-item .ic,.dock-glow{transition:none}
+}
+
+/* ================= 独立返回按钮（从药丸条里拆出来） ================= */
+.back-fab{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  border:1px solid rgba(255,255,255,.16);
+  background:rgba(255,255,255,.09);
+  color:rgba(255,255,255,.90);
+  font:inherit;
+  cursor:pointer;
+  text-decoration:none;
+  -webkit-tap-highlight-color:transparent;
+  transition:background-color .2s ease,border-color .2s ease,color .2s ease;
+}
+.back-fab .ic{width:14px;height:14px;opacity:.92}
+.bf-txt{font-size:12px;font-weight:500;letter-spacing:.02em;line-height:1}
+.back-fab:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.30);color:#fff}
+.back-fab:active{transform:translateY(1px)}
+
+/* 顶部模式：嵌在品牌行最左侧，与右上导航胶囊左右呼应 */
+.back-fab.v-inline{
+  height:30px;
+  padding:0 11px 0 9px;
+  border-radius:10px;
+  margin-right:2px;
+  flex:0 0 auto;
+}
+
+/* 底部 / 右侧模式：独立浮在药丸条左端，与条同高 */
+.back-fab.v-float{
+  position:fixed;
+  z-index:890;
+  left:calc(12px + env(safe-area-inset-left,0px));
+  bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  width:56px;
+  height:56px;
+  border-radius:19px;
+  background:rgba(11,32,55,.86);
+  border-color:rgba(255,255,255,.13);
+  box-shadow:0 12px 30px rgba(4,16,30,.34);
+  -webkit-backdrop-filter:blur(10px) saturate(130%);
+  backdrop-filter:blur(10px) saturate(130%);
+}
+.back-fab.v-float .ic{width:20px;height:20px}
+
+/* 底部药丸条：在左侧返回按钮右侧的可用区内均分，两者成组，不再一头一尾
+   宽度交给 left/right 夹出来的框，条内各项 flex:1 均分——
+   这样项数从 5 变 7（多出「首页」和「提醒」）时也不会顶出屏幕 */
+.dock.is-bottom{
+  left:calc(var(--back-slot) + env(safe-area-inset-left,0px));
+  right:calc(10px + env(safe-area-inset-right,0px));
+  width:auto;
+  margin-inline:0;
+  max-width:none;
+  /* 均分后不需要滚动裁剪层，留着会把阴影和描边切掉 */
+  overflow:visible;
+}
+.dock.is-bottom .dock-item{flex:1 1 0;min-width:34px}
+
+/* 无返回按钮时（当前定位主页 / 根视图）：左右留白对称，药丸条整屏均分 */
+.dock.is-bottom.no-back{
+  left:calc(10px + env(safe-area-inset-left,0px));
+  right:calc(10px + env(safe-area-inset-right,0px));
+}
+
+/* 手机窄屏：只收边距，不再靠固定单格宽去凑—
+   单格宽 = 可用宽 / 项数，7 项时约 45px，5 项时约 63px */
+@media (max-width:520px){
+  .dock.is-bottom{
+    --dock-fs:10.5px;
+    --dock-pad-x:5px;
+    --dock-pad-y:8px;
+    --dock-ic:19px;
+    --back-slot:72px;
+  }
+  .dock.is-bottom.no-back{
+    --dock-fs:11px;
+    --dock-pad-x:6px;
+  }
+}
+
+/* 超窄屏（iPhone SE 320 / 小屏安卓 360）：字号再降一档，单格下限跟着收 */
+@media (max-width:380px){
+  .dock.is-bottom{ --dock-fs:10px; --dock-pad-x:4px; --dock-ic:18px; }
+  .dock.is-bottom.no-back{ --dock-fs:10.5px; --dock-pad-x:5px; }
+  .dock.is-bottom .dock-item{ min-width:31px }
+}
+
+/* ============ 7 项 · 窄屏：只留图标，把热区让到 44×48 ============
+   405px（vivo S50 Pro mini / iPhone 17 这一档）装 7 项时，
+   文字版每格只能分到 43px，低于 48dp / 44pt 的触摸标准，手指容易点偏。
+   这里把文字收起来（读屏仍读 aria-label），格子拿到 44×48，
+   图标放大到 21px 补足辨识度。项数回到 6 及以下时自动恢复文字。
+   断点取 430：405 那一档正好落进来，再宽一点就有余量放字了。 */
+@media (max-width:430px){
+  .dock.is-bottom.many{ --dock-pad-x:3px; --dock-pad-y:6px; }
+  .dock.is-bottom.many .dock-item{
+    min-width:44px;
+    height:48px;
+    padding:0 2px;
+    justify-content:center;
+  }
+  .dock.is-bottom.many .dock-label{ display:none; }
+  .dock.is-bottom.many .dock-item .ic{ width:21px; height:21px; }
+}
+
+/* 右侧竖排模式：返回按钮贴在导航条正下方（同一条右侧基线，垂直堆叠）
+   位置由 TabDock 写入的 --dock-rail-bottom 决定，随条高变化 */
+html.dock-rail .back-fab.v-float{
+  left:auto;
+  right:var(--dock-rail-edge,21px);
+  bottom:auto;
+  top:var(--dock-rail-bottom,calc(50% + 160px));
+  width:52px;
+  height:52px;
+  border-radius:18px;
+}

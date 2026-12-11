@@ -1,0 +1,10 @@
+/* 样式按域拆分到 src/styles/，这里只留引用。
+   Vite 构建时会把它们内联进同一个 style.css，运行时仍是一次请求，
+   但源码有了边界：改城市页不会翻到景区段里去。 */
+@import '../styles/base.css';
+@import '../styles/city.css';
+@import '../styles/map.css';
+@import '../styles/scenic.css';
+@import '../styles/scenic-lake.css';
+@import '../styles/misc.css';
+@import '../styles/panels.css';

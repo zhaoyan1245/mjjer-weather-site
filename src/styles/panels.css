@@ -1,0 +1,596 @@
+/* ===== panels.css — 关注地点 / 突变提醒 / 临近降水 / 预警 / App 化收口 / 空态 / 折叠屏 / 图标动效 =====
+   由 app.css 按域拆分而来，顺序即层叠顺序，勿随意调整 @import 次序 */
+
+/* ================= 突变提醒条 ================= */
+.alert{display:flex;align-items:center;gap:8px;margin-top:12px;padding:8px 12px;border-radius:13px;
+  background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);animation:alertIn .45s ease both}
+.alert-i{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#9aa7ba}
+.alert.t-r .alert-i{background:#5aa9ff;box-shadow:0 0 0 4px rgba(90,169,255,.16)}
+.alert.t-s .alert-i{background:#e8f4ff;box-shadow:0 0 0 4px rgba(232,244,255,.18)}
+.alert.t-c .alert-i{background:#8fc2ff;box-shadow:0 0 0 4px rgba(143,194,255,.16)}
+.alert.t-w .alert-i{background:#ffd479;box-shadow:0 0 0 4px rgba(255,212,121,.16)}
+.alert-t{font-size:12px;line-height:1.4;opacity:.94}
+.alert-n{margin-left:auto;flex:0 0 auto;font-size:9.5px;letter-spacing:.04em;opacity:.4}
+@keyframes alertIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+
+@media (min-width:821px){
+  .fav-row{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media (max-width:820px){
+  .fv{padding:8px 10px 9px}
+  /* 手机上三列更窄，名字降半号，"黄山·光明顶" 才不会被省略号吃掉 */
+  .fv-n{font-size:11px}
+  .fv-n>span{letter-spacing:-.01em}
+  .fv-t b{font-size:21px}
+  .fav-tip{display:none}
+}
+@media (max-width:380px){
+  .fv{padding:7px 9px 8px}
+  .fv-n{font-size:10.5px}
+  .fv-t b{font-size:19px}
+  .fv-s{font-size:10px;gap:4px}
+}
+
+/* ================= 临近降水（顶部一行，先于预警） ================= */
+.ncb{display:flex;align-items:center;gap:9px;margin-top:12px;padding:9px 12px;border-radius:14px;
+  background:linear-gradient(135deg,rgba(74,163,255,.13),rgba(255,255,255,.04));
+  border:1px solid rgba(74,163,255,.26);animation:wbarIn .45s cubic-bezier(.22,1,.36,1) both;
+  transition:opacity .3s ease,border-color .3s ease}
+.ncb.snow{background:linear-gradient(135deg,rgba(190,214,255,.15),rgba(255,255,255,.04));border-color:rgba(190,214,255,.3)}
+.ncb.dim{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.09)}
+.ncb.dim .ncb-t{opacity:.62;font-weight:400}
+.ncb.dim .ncb-ic{opacity:.55;filter:grayscale(.5)}
+.ncb.fog{background:linear-gradient(135deg,rgba(202,214,232,.15),rgba(255,255,255,.04));border-color:rgba(202,214,232,.3)}
+.ncb.fog .ncb-ic{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cfd9e8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.2 11.4a3.9 3.9 0 0 1 .5-7.75A4.9 4.9 0 0 1 17.2 4.8a3.3 3.3 0 0 1-.2 6.6'/%3E%3Cpath d='M4.5 14.2h15M6.5 17.4h13M4.5 20.6h11'/%3E%3C/svg%3E")}
+.ncb.fog .ncb-tag{background:rgba(202,214,232,.18);border-color:rgba(202,214,232,.36);color:#e6edf9}
+.ncb.none .ncb-ic{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239fb0c6' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.4 15.5a3.9 3.9 0 0 1 .5-7.75A4.9 4.9 0 0 1 17.4 8.9a3.3 3.3 0 0 1-.2 6.6'/%3E%3Cpath d='M5 19.8h14' stroke-dasharray='2 3'/%3E%3C/svg%3E")}
+
+.ncb-ic{flex:0 0 auto;width:22px;height:22px;background-position:center;background-repeat:no-repeat;background-size:contain;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238fc6ff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.2 14.6a3.9 3.9 0 0 1 .5-7.75A4.9 4.9 0 0 1 17.2 8a3.3 3.3 0 0 1-.2 6.6'/%3E%3Cpath d='M8.2 17.6l-.9 2.8M12 17.6l-.9 2.8M15.8 17.6l-.9 2.8'/%3E%3C/svg%3E")}
+.ncb.snow .ncb-ic{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23dfe9ff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.2 13.9a3.9 3.9 0 0 1 .5-7.75A4.9 4.9 0 0 1 17.2 7.3a3.3 3.3 0 0 1-.2 6.6'/%3E%3Cpath d='M8 18.4h.01M12 19.8h.01M16 18.4h.01M10 21.2h.01M14 21.2h.01' stroke-width='2.4'/%3E%3C/svg%3E")}
+.ncb.now .ncb-ic,.ncb.soon .ncb-ic{animation:wbPulse 2.6s ease-in-out infinite}
+
+.ncb-main{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.ncb-t{font-size:12.5px;font-weight:600;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ncb-s{font-size:10.5px;opacity:.5;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ncb-tag{flex:0 0 auto;font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:4px;letter-spacing:.02em;
+  background:rgba(143,198,255,.16);border:1px solid rgba(143,198,255,.3);color:#c6e0ff}
+.ncb.soon .ncb-tag{background:rgba(255,171,94,.18);border-color:rgba(255,171,94,.36);color:#ffd6b0}
+.ncb.snow .ncb-tag{background:rgba(190,214,255,.18);border-color:rgba(190,214,255,.36);color:#e2ecff}
+.ncb.dim .ncb-tag{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:rgba(226,236,248,.5)}
+@media (max-width:380px){
+  .ncb{padding:8px 10px;gap:8px}
+  .ncb-t{font-size:12px}
+  .ncb-s{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .ncb-ic{animation:none!important}
+}
+
+/* ================= 气象预警（置顶） ================= */
+.wbar{position:relative;display:flex;gap:12px;margin-top:14px;padding:12px 14px;border-radius:17px;
+  background:linear-gradient(135deg,rgba(74,163,255,.16),rgba(255,255,255,.06));
+  border:1px solid rgba(74,163,255,.34);overflow:hidden;animation:wbarIn .5s cubic-bezier(.22,1,.36,1) both}
+.wbar::before{content:'';position:absolute;inset:0;background:radial-gradient(120% 80% at 0% 0%,rgba(255,255,255,.1),transparent 62%);pointer-events:none}
+.wbar.w-yellow{background:linear-gradient(135deg,rgba(255,210,74,.16),rgba(255,255,255,.05));border-color:rgba(255,210,74,.36)}
+.wbar.w-orange{background:linear-gradient(135deg,rgba(255,157,61,.18),rgba(255,255,255,.05));border-color:rgba(255,157,61,.4)}
+.wbar.w-red{background:linear-gradient(135deg,rgba(255,91,91,.2),rgba(255,255,255,.05));border-color:rgba(255,91,91,.42)}
+.wbar.w-white{background:linear-gradient(135deg,rgba(223,231,242,.16),rgba(255,255,255,.05));border-color:rgba(223,231,242,.3)}
+
+.wb-ic{position:relative;flex:0 0 auto;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
+  color:#8fc6ff;margin-top:1px}
+.wbar.w-yellow .wb-ic{color:#ffd24a}
+.wbar.w-orange .wb-ic{color:#ffab5e}
+.wbar.w-red .wb-ic{color:#ff7b7b}
+.wbar.w-white .wb-ic{color:#e3ebf7}
+.wb-ic svg{position:relative;width:22px;height:22px;z-index:2;animation:wbPulse 2.4s ease-in-out infinite}
+.wb-ring{position:absolute;inset:0;border-radius:50%;border:1px solid currentColor;opacity:0;
+  animation:wbRing 2.8s ease-out infinite}
+.wb-ring.d2{animation-delay:1.4s}
+
+.wb-main{flex:1 1 auto;min-width:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.wb-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.wb-top b{font-size:13.5px;font-weight:600;letter-spacing:.01em}
+.wb-lv{font-style:normal;font-size:10px;font-weight:600;padding:1.5px 6px;border-radius:5px;
+  background:rgba(143,198,255,.2);border:1px solid rgba(143,198,255,.4);color:#cfe6ff}
+.wbar.w-yellow .wb-lv{background:rgba(255,210,74,.18);border-color:rgba(255,210,74,.42);color:#ffe6a3}
+.wbar.w-orange .wb-lv{background:rgba(255,157,61,.2);border-color:rgba(255,157,61,.45);color:#ffd2ab}
+.wbar.w-red .wb-lv{background:rgba(255,91,91,.2);border-color:rgba(255,91,91,.45);color:#ffc4c4}
+.wb-time{margin-left:auto;font-size:10px;opacity:.45;font-variant-numeric:tabular-nums}
+.wb-txt{margin-top:5px;font-size:12px;line-height:1.6;opacity:.88;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wb-txt.full{-webkit-line-clamp:unset;display:block}
+.wb-foot{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:10px;opacity:.45}
+.wb-more{margin-left:auto;opacity:.9;border-bottom:1px dashed rgba(255,255,255,.4)}
+.wb-rest{list-style:none;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.12)}
+.wb-rest li{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.7;opacity:.85}
+.wb-rest em{margin-left:auto;font-style:normal;font-size:10px;opacity:.5}
+.wb-rest .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:#8fc6ff}
+.wb-rest .dot.w-yellow{background:#ffd24a}
+.wb-rest .dot.w-orange{background:#ffab5e}
+.wb-rest .dot.w-red{background:#ff7b7b}
+.wb-rest .dot.w-white{background:#e3ebf7}
+
+@keyframes wbRing{0%{transform:scale(.55);opacity:.55}70%{transform:scale(1.25);opacity:0}100%{opacity:0}}
+@keyframes wbPulse{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
+@keyframes wbarIn{from{opacity:0;transform:translateY(-8px) scale(.99)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .wb-ring,.wb-ic svg,.wbar,.alert{animation:none!important}
+}
+
+/* 关注卡上的预警徽标 */
+/* 已合并到同文件后面的同名规则 */
+.fv-w svg{width:8px;height:8px;flex:0 0 auto}
+/* 已合并到同文件后面的同名规则 */
+/* 已合并到同文件后面的同名规则 */
+/* 已合并到同文件后面的同名规则 */
+/* 已合并到同文件后面的同名规则 */
+
+/* 关注卡上的预警标记（等级色） */
+/* 已合并到同文件后面的同名规则 */
+/* 已合并到同文件后面的同名规则 */
+/* 已合并到同文件后面的同名规则 */
+.fv-w.w-yellow i{background:rgba(255,210,74,.22);color:#ffe6a3}
+/* 已合并到同文件后面的同名规则 */
+.fv-w.w-orange i{background:rgba(255,157,61,.24);color:#ffd2ab}
+/* 已合并到同文件后面的同名规则 */
+.fv-w.w-red i{background:rgba(255,91,91,.24);color:#ffc4c4}
+/* 已合并到同文件后面的同名规则 */
+.fv-w.w-white i{background:rgba(223,231,242,.2);color:#eef4ff}
+
+/* 关注卡上的预警窄标：有预警才出现，颜色跟等级 */
+.fv-w{
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  margin-top:5px;
+  padding:1px 5px;
+  border-radius:5px;
+  font-size:9.5px;
+  line-height:1.5;
+  color:#9ecbff;
+  background:rgba(74,163,255,.16);
+  border:1px solid rgba(74,163,255,.34);
+  white-space:nowrap;
+  max-width:100%;
+  overflow:hidden;
+  display:flex;
+  align-items:center;
+  gap:4px;
+  margin-top:5px;
+  font-size:10px;
+  line-height:1.2;
+  color:#9fd0ff;
+  white-space:nowrap;
+  overflow:hidden;
+  display:flex;
+  align-items:center;
+  gap:4px;
+  margin-top:5px;
+  padding-top:5px;
+  border-top:1px solid rgba(255,255,255,.1);
+  font-size:9.5px;
+  letter-spacing:.02em;
+  color:#9fd0ff
+}
+.fv-w i{
+  font-style:normal;
+  flex:0 0 auto;
+  width:11px;
+  height:11px;
+  border-radius:3px;
+  font-size:8px;
+  font-weight:700;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:rgba(143,198,255,.22);
+  color:#cfe6ff;
+  width:4px;
+  height:4px;
+  border-radius:50%;
+  flex:0 0 auto;
+  background:currentColor;
+  box-shadow:0 0 0 2.5px rgba(159,208,255,.18);
+  animation:fvPulse 2.4s ease-in-out infinite
+}
+.fv-w.w-yellow{
+  color:#ffe0a0;
+  background:rgba(255,210,74,.16);
+  border-color:rgba(255,210,74,.34);
+  color:#ffe0a0;
+  color:#ffe08a
+}
+.fv-w.w-yellow i{box-shadow:0 0 0 2.5px rgba(255,224,138,.2)}
+.fv-w.w-orange{
+  color:#ffcda6;
+  background:rgba(255,157,61,.18);
+  border-color:rgba(255,157,61,.36);
+  color:#ffc79a;
+  color:#ffb877
+}
+.fv-w.w-orange i{box-shadow:0 0 0 2.5px rgba(255,184,119,.2)}
+.fv-w.w-red{
+  color:#ffc0c0;
+  background:rgba(255,91,91,.18);
+  border-color:rgba(255,91,91,.36);
+  color:#ffb3b3;
+  color:#ff9b9b
+}
+.fv-w.w-red i{box-shadow:0 0 0 2.5px rgba(255,155,155,.22)}
+.fv-w.w-white{
+  color:#e6eefa;
+  background:rgba(223,231,242,.16);
+  border-color:rgba(223,231,242,.3);
+  color:#e3ebf7;
+  color:#e3ebf7
+}
+@keyframes fvPulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* ================= App 化收口：圆角刻度 / 滚动 / 选择 / 下拉 / 侧滑 ================= */
+:root{
+  --r-s:8px;    /* 徽标、小标签 */
+  --r-m:12px;   /* 胶囊按钮、tab */
+  --r-l:18px;   /* 普通卡片 */
+  --r-xl:30px;  /* 大容器 */
+}
+
+/* 卡片统一一档，避免 13/15/16/17 混排 */
+.meta .cell,.advice,.fv,.alert,.wbar,.dcell,.sun-cell,.sc-ai,.about-quota,
+.pc-stat,.cmpnote,.mapwrap,.tip{border-radius:var(--r-l)}
+.searchbar,.mbar,.mwrap{border-radius:var(--r-l)}
+.pc-tab,.idx-i,.fav-addbtn,.skip-btn,.sc-spot{border-radius:var(--r-m)}
+.card{border-radius:var(--r-xl)}
+
+/* 滚动与选择：去掉网页味 */
+html,body{overscroll-behavior-y:none;-webkit-overflow-scrolling:touch}
+*{scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{width:0;height:0;display:none}
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.about,.about *{ -webkit-user-select:text;user-select:text}
+input,textarea{-webkit-user-select:text;user-select:text}
+
+/* ---------- 下拉刷新 ---------- */
+.ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 10px);z-index:60;
+  display:flex;align-items:center;gap:6px;padding:6px 12px 6px 9px;border-radius:999px;
+  background:rgba(10,26,48,.62);border:1px solid rgba(255,255,255,.2);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  font-size:11.5px;color:#fff;opacity:0;pointer-events:none;
+  transition:opacity .18s,background .18s;will-change:transform}
+.ptr.on{opacity:.95}
+/* 拉得不够时先不显形，避免一开始就压在标题上 */
+.ptr:not(.ready){opacity:0}
+.ptr.on:not(.ready){opacity:.55}
+.ptr.ready{background:rgba(47,127,212,.72);border-color:rgba(255,255,255,.42)}
+.ptr-i{width:13px;height:13px;border-radius:50%;border:1.6px solid rgba(255,255,255,.35);
+  border-top-color:#fff;display:block;transform:rotate(0)}
+.ptr-i.spin{animation:ptrSpin .8s linear infinite}
+@keyframes ptrSpin{to{transform:rotate(360deg)}}
+
+/* ---------- 左右滑动换地点 ---------- */
+.pane.sl-in-l{animation:slInL .34s cubic-bezier(.22,1,.36,1) both}
+.pane.sl-in-r{animation:slInR .34s cubic-bezier(.22,1,.36,1) both}
+@keyframes slInL{from{opacity:.35;transform:translateX(34px)}to{opacity:1;transform:none}}
+@keyframes slInR{from{opacity:.35;transform:translateX(-34px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .pane.sl-in-l,.pane.sl-in-r,.ptr-i.spin{animation:none!important}
+}
+
+/* ================= 空态：没有关注地点时 ================= */
+.fav-empty{font-size:11.5px;line-height:1.65;opacity:.5;padding:10px 2px 2px}
+
+/* ================= 折叠屏 / 平板：展开后不要还是“手机浮在中间” ================= */
+/* 5.5~6.8 英寸内屏（Pixel Fold 673、Z Fold 内屏 673、小米 MIX Fold 内屏 700 等） */
+@media (min-width:560px) and (max-width:820px){
+  .card{width:min(560px,100%);padding:26px 26px 22px}
+  .meta{gap:10px}
+  .fav-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .fv{padding:10px 12px 11px}
+  .fv-t b{font-size:24px}
+}
+/* 800~1023：小平板 / 大折叠展开，两列排布空间够，卡片再放宽一点 */
+@media (min-width:821px) and (max-width:1023px){
+  .card{width:min(620px,100%)}
+  .fav-row{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+/* 双屏/折叠屏的多窗口分段（Chrome 105+ 与部分三星、Surface Duo 支持）：
+   把内容收在本段宽度内，避免文字压在铰链上 */
+@media (horizontal-viewport-segments: 2){
+  .app{padding-left:calc(env(viewport-segment-left 0 0, 0px) + 10px);
+       padding-right:calc(env(viewport-segment-left 0 0, 0px) + 10px)}
+  .card{width:min(600px,100%)}
+}
+/* 横屏但很矮（折叠屏半开、手机横持）：压缩纵向留白，别让人一直滚 */
+@media (min-width:700px) and (max-height:560px){
+  .app{padding-top:calc(10px + env(safe-area-inset-top))}
+  .hero{margin:6px 0 0}
+  .temp{font-size:clamp(56px,10vh,84px)}
+  .sky-sun,.sky-moon{top:6%}
+}
+
+/* ================= 折叠屏展开 / 小平板：左右双栏 ================= */
+/* 默认 display:contents —— 不改变原有单栏文档流 */
+.pane > .col{display:contents}
+
+.app.dual .card{width:min(1080px,100%);padding:26px 26px 22px}
+.app.dual .pane.dual{
+  display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);
+  column-gap:clamp(18px,2.4vw,34px);align-items:start}
+.app.dual .pane.dual > .col{display:block;min-width:0}
+.app.dual .pane.dual > .wbar,
+.app.dual .pane.dual > .hbox,
+.app.dual .pane.dual > .col-full{grid-column:1 / -1}
+.app.dual .pane.dual > .col-full{display:block;min-width:0}
+/* 双栏时两列各自从顶部开始，左列略微收窄视觉重量 */
+.app.dual .col-r{border-left:1px solid rgba(255,255,255,.09);padding-left:clamp(14px,2vw,26px)}
+.app.dual .col-l{padding-right:2px}
+.app.dual .col-r > *:first-child{margin-top:0}
+.app.dual .col-l > *:first-child{margin-top:0}
+/* 双栏下实况改 3 列，把左列压短，两栏高度接近 */
+.app.dual .meta{grid-template-columns:repeat(3,1fr);gap:9px}
+.app.dual .fav-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+.app.dual .fv{padding:9px 10px 10px}
+.app.dual .fv-t b{font-size:21px}
+/* 温度别在双栏里过大 */
+.app.dual .temp{font-size:clamp(56px,8vw,86px)}
+.app.dual .hero{margin:8px 0 2px}
+/* 双栏时地图与逐日仍整宽，但限一下高度 */
+.app.dual .mapwrap,.app.dual .mwrap{max-width:1080px;margin-left:auto;margin-right:auto}
+
+/* 双屏铰链：有分段信息时把两栏的间距让开 */
+@media (horizontal-viewport-segments: 2){
+  .app.dual .pane.dual{column-gap:calc(env(viewport-segment-left 0 0, 0px) + 12px)}
+}
+
+/* ================= 邮件提醒 ================= */
+.mail{padding-top:12px}
+.mail h2{margin:8px 0 10px}
+.mail-lead{font-size:13px;line-height:1.8;opacity:.92;margin:0 0 18px}
+.mail-lead strong{font-weight:600;opacity:1}
+
+.mail-box{border-radius:18px;padding:16px 15px 15px;
+  background:rgba(9,26,48,.42);
+  border:1px solid rgba(255,255,255,.16);
+  -webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);
+  box-shadow:0 10px 28px rgba(6,22,42,.26),inset 0 1px 0 rgba(255,255,255,.12)}
+.mail-lab{display:block;font-size:11px;opacity:.62;letter-spacing:.08em;margin-bottom:8px}
+.mail-input{width:100%;box-sizing:border-box;background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:14px;
+  color:#fff;font-size:15.5px;outline:none;font-family:inherit;letter-spacing:.02em;
+  transition:border-color .18s,background .18s,box-shadow .18s}
+.mail-input:focus{border-color:rgba(124,196,255,.75);background:rgba(255,255,255,.11);
+  box-shadow:0 0 0 3px rgba(124,196,255,.16)}
+.mail-input::placeholder{color:rgba(255,255,255,.34)}
+
+.mail-opts{display:flex;flex-direction:column;gap:9px;margin:14px 0 15px}
+.mail-opt{display:flex;align-items:flex-start;gap:11px;padding:12px 13px;border-radius:12px;cursor:pointer;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.11);
+  transition:background .18s,border-color .18s}
+.mail-opt.on{background:rgba(94,170,255,.16);border-color:rgba(124,196,255,.5)}
+.mail-opt input{display:none}
+.mail-opt .dot{width:19px;height:19px;border-radius:6px;border:1.6px solid rgba(255,255,255,.4);
+  flex:none;position:relative;margin-top:1px;transition:.18s}
+.mail-opt.on .dot{border-color:#7cc4ff;background:#4f9bea}
+.mail-opt.on .dot::after{content:'';position:absolute;left:6px;top:2.5px;width:4.5px;height:9px;
+  border:solid #fff;border-width:0 2px 2px 0;transform:rotate(43deg)}
+.mail-opt .ot b{display:block;font-size:13.6px;font-weight:600;letter-spacing:.01em}
+.mail-opt .ot i{display:block;font-size:11.4px;opacity:.62;font-style:normal;margin-top:3px;line-height:1.5}
+
+.mail-btn{width:100%;padding:14px;border-radius:13px;border:0;cursor:pointer;
+  font-size:15px;font-weight:600;font-family:inherit;letter-spacing:.04em;
+  color:#0b2545;background:#fff;box-shadow:0 6px 16px rgba(4,18,34,.22);
+  transition:transform .14s,background .2s,opacity .2s}
+.mail-btn:not(:disabled):active{transform:scale(.985)}
+.mail-btn:disabled{background:rgba(255,255,255,.34);color:rgba(11,37,69,.6);box-shadow:none;cursor:default}
+
+.mail-msg{font-size:12.6px;line-height:1.65;margin:12px 0 0;padding:10px 12px;border-radius:10px}
+.mail-msg.dup{background:rgba(255,209,102,.14);color:#ffe9b8;border:1px solid rgba(255,209,102,.32)}
+.mail-msg.dup .dup-t{margin:0 0 10px;line-height:1.65}
+.dup-btn{height:32px;padding:0 16px;border-radius:9px;border:1px solid rgba(255,209,102,.5);
+  background:rgba(255,209,102,.18);color:#ffe9b8;font-size:12.5px;cursor:pointer}
+.dup-btn:hover{background:rgba(255,209,102,.3)}
+.dup-btn:disabled{opacity:.55;cursor:default}
+.mail-msg.ok{background:rgba(74,200,140,.16);color:#b7f5d1;border:1px solid rgba(74,200,140,.3)}
+.mail-msg.bad{background:rgba(229,72,77,.16);color:#ffd0d2;border:1px solid rgba(229,72,77,.32)}
+
+.mail-facts{list-style:none;padding:0;margin:16px 0 2px}
+.mail-facts li{position:relative;padding-left:15px;font-size:11.6px;line-height:1.75;opacity:.62;margin-bottom:5px}
+.mail-facts li::before{content:'';position:absolute;left:3px;top:8px;width:4px;height:4px;border-radius:50%;
+  background:rgba(255,255,255,.55)}
+@media(max-width:520px){
+  .mail-lead{font-size:12.5px}
+  .mail-input{font-size:16px}     /* 防 iOS 聚焦缩放 */
+  .mail-box{padding:14px 13px 13px;border-radius:16px}
+}
+
+/* ================= 地点对比 ================= */
+.cmp{padding-top:12px}
+.cmp h2{margin:8px 0 10px}
+.cmp-lead{font-size:13px;line-height:1.8;opacity:.92;margin:0 0 16px}
+.cmp-lead strong{font-weight:600;opacity:1}
+.cmp-empty{font-size:12.5px;line-height:1.85;opacity:.7;margin:0 0 16px}
+
+.cmp-list{display:flex;flex-direction:column;gap:9px}
+.cmp-card{position:relative;padding:13px 15px 12px 17px;border-radius:15px;overflow:hidden;
+  background:rgba(9,26,48,.36);border:1px solid rgba(255,255,255,.13);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.cmp-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:rgba(120,180,255,.55)}
+.cmp-card.mtn::before{background:linear-gradient(180deg,#8fe0c0,#4aa88a)}
+.cmp-card.now{background:rgba(9,26,48,.5);border-color:rgba(255,255,255,.22)}
+
+.cmp-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.cmp-name{font-size:14.6px;font-weight:600;letter-spacing:.01em;display:flex;align-items:center;gap:6px}
+.cmp-tag{font-style:normal;font-size:9.5px;font-weight:500;padding:1px 5px;border-radius:4px;
+  background:rgba(143,224,192,.2);color:#a8ecd2;border:1px solid rgba(143,224,192,.35)}
+.cmp-sub{font-size:11px;opacity:.5;margin-top:4px}
+.cmp-tp{text-align:right;flex:none}
+.cmp-t{font-size:27px;font-weight:300;line-height:1;letter-spacing:-.02em}
+.cmp-t em{font-style:normal;font-size:15px;opacity:.6;margin-left:1px}
+.cmp-txt{font-size:11.5px;opacity:.62;margin-top:5px;white-space:nowrap}
+
+.cmp-meta{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:10px;font-size:11.2px;opacity:.72}
+.cmp-meta > span{position:relative}
+.cmp-meta > span + span::before{content:'·';margin-right:7px;opacity:.45}
+.cmp-diff{opacity:1;padding:2px 7px;border-radius:6px;font-size:10.8px;
+  background:rgba(255,170,90,.16);color:#ffd0a0;border:1px solid rgba(255,170,90,.3)}
+.cmp-diff.cold{background:rgba(110,170,255,.16);color:#bcdcff;border-color:rgba(110,170,255,.32)}
+.cmp-meta > .cmp-diff::before{content:none}
+
+.cmp-tip{margin:14px 0 0;padding:11px 13px;border-radius:11px;font-size:12.4px;line-height:1.7;
+  background:rgba(110,170,255,.13);border:1px solid rgba(110,170,255,.26);color:#cfe4ff}
+
+/* 对比页：使用时机 */
+.cmp-when{margin:0 0 15px;padding:12px 14px 13px;border-radius:12px;
+  background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.075)}
+.cmp-when-h{font-size:11px;letter-spacing:.08em;opacity:.48;margin-bottom:8px}
+.cmp-when ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.cmp-when li{font-size:12.1px;line-height:1.68;opacity:.82;padding-left:13px;position:relative}
+.cmp-when li::before{content:'';position:absolute;left:0;top:8px;width:4px;height:4px;border-radius:50%;
+  background:rgba(150,205,255,.65)}
+.cmp-when b{font-weight:600;opacity:1}
+
+/* 关于页：代码来源 */
+.about-made{margin-top:12px!important;padding:10px 13px;border-radius:10px;
+  background:rgba(120,180,255,.09);border:1px solid rgba(120,180,255,.2);
+  font-size:12px!important;line-height:1.7!important;opacity:.88!important;text-align:left!important}
+.cmp-note{font-size:11.3px;line-height:1.8;opacity:.5;margin:14px 0 2px}
+
+/* 关注条上的对比按钮 */
+.fav-hd-r{display:flex;align-items:center;gap:8px}
+.fav-cmpbtn{display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:11.5px;
+  padding:5px 10px 5px 8px;border-radius:999px;cursor:pointer;color:#fff;
+  background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);transition:background .18s}
+.fav-cmpbtn:hover{background:rgba(255,255,255,.24)}
+.fav-cmpbtn .ic{width:13px;height:13px;background-size:13px 13px}
+@media(max-width:520px){
+  .cmp-t{font-size:25px}
+  .cmp-lead{font-size:12.5px}
+}
+
+/* 备用源提示：首选源（景区华风/城市和风）拿不到数据时置顶一行 */
+.src-warn{display:flex;align-items:flex-start;gap:8px;margin:10px 14px 0;padding:9px 11px;border-radius:12px;
+  background:rgba(255,214,102,.13);border:1px solid rgba(255,214,102,.34);color:#ffe6a8;
+  font-size:12px;line-height:1.5;animation:swIn .28s ease}
+.day .src-warn{background:rgba(214,142,0,.10);border-color:rgba(214,142,0,.28);color:#8a5a00}
+.src-warn .sw-i{flex:none;width:7px;height:7px;margin-top:5px;border-radius:50%;background:#ffd666;box-shadow:0 0 0 3px rgba(255,214,102,.18)}
+
+/* 离线提示：比数据源降级更严重，用蓝色而不是黄色，避免和「已切备用源」混在一起 */
+.src-warn.off{color:#9ecbff;border-color:rgba(120,180,255,.3);background:rgba(120,180,255,.1)}
+.src-warn.off .sw-i{background:#7fb6ff;box-shadow:0 0 0 3px rgba(127,182,255,.16)}
+.day .src-warn .sw-i{background:#d68e00;box-shadow:0 0 0 3px rgba(214,142,0,.14)}
+.src-warn span{flex:1;min-width:0}
+/* 「你在 XX 附近」入口：不是警告，用青绿中性色，可点进去。
+   底色自己扛一层深玻璃，不跟 .day 主题走——白天遇到雪/雨场景天空仍是深色，
+   按 .day 刷深绿字会直接糊掉（实测不可读） */
+.near-tip{display:flex;align-items:center;gap:8px;margin:10px 14px 0;padding:7px 9px 7px 11px;border-radius:12px;
+  background:rgba(9,32,28,.62);border:1px solid rgba(86,204,163,.45);color:#dcfff1;
+  font-size:12px;line-height:1.5;animation:swIn .28s ease;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.near-tip .nt-i{flex:none;width:7px;height:7px;border-radius:50%;background:#4fe0b0;box-shadow:0 0 0 3px rgba(79,224,176,.2)}
+.near-tip .nt-t{flex:1;min-width:0}
+.near-tip b{font-weight:600;color:#7ff0c8}
+.near-tip .nt-go{flex:none;padding:3px 9px;border-radius:9px;border:1px solid rgba(86,204,163,.55);
+  background:rgba(86,204,163,.2);color:#eafff6;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap}
+.near-tip .nt-go:hover{background:rgba(86,204,163,.34)}
+.near-tip .nt-x{flex:none;background:none;border:0;color:inherit;opacity:.6;font-size:15px;line-height:1;cursor:pointer;padding:0 2px}
+.near-tip .nt-x:hover{opacity:1}
+.src-warn .sw-x{flex:none;background:none;border:0;color:inherit;opacity:.6;font-size:15px;line-height:1;cursor:pointer;padding:0 2px}
+.src-warn .sw-x:hover{opacity:1}
+@keyframes swIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media(max-width:820px){.src-warn{margin:8px 10px 0;font-size:11.5px;padding:8px 10px}}
+.res .badge.lv{letter-spacing:.3px;font-weight:700}
+
+/* 标题旁的 A 级景区标识 */
+.place h1 .lv-tag{display:inline-block;margin-left:7px;padding:1px 6px;vertical-align:2px;
+  font-size:10.5px;font-weight:700;font-style:normal;letter-spacing:.4px;border-radius:5px;
+  color:#ffd76a;background:rgba(255,209,92,.16);border:1px solid rgba(255,209,92,.45)}
+
+.ic-nation{background-image:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23ffffff'%20stroke-width='1.9'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Ccircle%20cx='12'%20cy='12'%20r='8.6'/%3E%3Cpath%20d='M3.4%2012h17.2'/%3E%3Cpath%20d='M12%203.4c2.4%202.4%203.6%205.4%203.6%208.6s-1.2%206.2-3.6%208.6c-2.4-2.4-3.6-5.4-3.6-8.6S9.6%205.8%2012%203.4z'/%3E%3C/svg%3E")}
+
+/* ================= 桌面宽屏：内容放宽 =================
+   判定靠「宽高比」而不是只看宽：iPad Pro 12.9 横屏是 1366×1024（4:3，比例 1.33），
+   宽度和笔记本一样，但单列内容放宽到 1080 只会显得空荡，所以平板继续走 820 那一档。
+   桌面/笔记本基本是 16:9 或 16:10（1.6~1.78），这一条把它们和 4:3 平板分开。
+   （不用 hover/pointer 判据：部分虚拟化环境和触控本会误报，宽高比更稳。） */
+@media (min-width:1280px) and (min-aspect-ratio:16/10){
+  .app{padding-left:32px;padding-right:32px}
+  .card{width:min(1080px,100%);padding:34px 42px 30px;border-radius:36px}
+  .hero .wi{width:112px;height:112px}
+  .hsvg{height:204px}
+  /* 六个指标原来两行三列，放宽后每格 300 多像素太空；排一行六列更紧凑 */
+  .meta{grid-template-columns:repeat(6,1fr);gap:10px}
+  .meta .cell{padding:13px 8px}
+  .meta .v{font-size:18px}
+  .meta .k{font-size:11px}
+  .mapcanvas{height:420px}
+  .dcell{padding-top:10px;padding-bottom:12px}
+}
+@media (min-width:1680px) and (min-aspect-ratio:16/10){
+  .card{width:min(1240px,100%);padding:38px 52px 34px}
+  .hsvg{height:228px}
+  .meta .v{font-size:19px}
+  .mapcanvas{height:470px}
+}
+/* 带鱼屏（21:9、32:9）：2560×1080、3440×1440、3840×1600 一类。
+   这类屏幕横向很宽，停在 1240 会让两侧各空出上千像素，所以再放一档。
+   比例门槛用 21/9，正好把 16:9 的 4K（1.78）排除在外。 */
+@media (min-width:2200px) and (min-aspect-ratio:21/9){
+  .card{width:min(1480px,100%);padding:40px 56px 36px;border-radius:40px}
+  .temp{font-size:168px}
+  .hero .wi{width:124px;height:124px}
+  .hsvg{height:252px}
+  .meta{grid-template-columns:repeat(6,1fr);gap:12px}
+  .meta .cell{padding:15px 10px}
+  .meta .v{font-size:20px}
+  .mapcanvas{height:540px}
+  /* 逐日格子在这宽度下 7 列每格 200px 出头，图标和文字分开容易散，间距收紧一点 */
+  .dcell{padding:12px 6px}
+  .advice,.ai-tip{line-height:1.9}
+}
+@media (min-width:3200px) and (min-aspect-ratio:32/9){
+  .card{width:min(1680px,100%)}
+}
+
+/* ================= 天气图标动效 =================
+   只作用于 hero 大图标（.wx-anim），逐日格子里的 26~34px 小图标不动，
+   一屏十几个小图标同时动会显得吵。
+   全部走 transform / opacity，不触发重排；prefers-reduced-motion 下统一关掉。 */
+/* 幅度系数：SVG 里的 transform 单位是 viewBox 单位，24 宽的小图标和 96 宽的大图标
+   用同一个数值效果天差地别，所以按容器尺寸给 --amp，keyframes 里全部乘以它 */
+.wx-anim{--amp:1.5}
+.hero .wx-anim{--amp:2.9}
+.wx-anim .wx-rays{transform-origin:center;animation:wx-spin 26s linear infinite}
+.wx-anim .wx-core{transform-origin:center;animation:wx-breathe 4.2s ease-in-out infinite}
+.wx-anim .wx-cloud{animation:wx-drift 6.5s ease-in-out infinite}
+.wx-anim .wx-moon{transform-origin:center;animation:wx-float 6s ease-in-out infinite}
+.wx-anim .wx-drop{animation:wx-fall 1.6s linear infinite}
+.wx-anim .wx-drop.d2{animation-delay:.35s}
+.wx-anim .wx-drop.d3{animation-delay:.7s}
+.wx-anim .wx-bolt{animation:wx-flash 3.6s steps(1,end) infinite}
+.wx-anim .wx-flake{animation:wx-snow 3.4s ease-in-out infinite}
+.wx-anim .wx-flake.f2{animation-delay:.9s}
+.wx-anim .wx-foglines .l1{animation:wx-fog 5s ease-in-out infinite}
+.wx-anim .wx-foglines .l2{animation:wx-fog 5s ease-in-out infinite reverse;animation-delay:.4s}
+
+@keyframes wx-spin{to{transform:rotate(360deg)}}
+@keyframes wx-breathe{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.06);opacity:.92}}
+@keyframes wx-drift{0%,100%{transform:translateX(calc(var(--amp,1.5) * -1px))}50%{transform:translateX(calc(var(--amp,1.5) * 1px))}}
+@keyframes wx-float{0%,100%{transform:translateY(calc(var(--amp,1.5) * -.9px))}50%{transform:translateY(calc(var(--amp,1.5) * .9px))}}
+@keyframes wx-fall{
+  0%{transform:translateY(calc(var(--amp,1.5) * -1.2px));opacity:0}
+  22%{opacity:1}
+  78%{opacity:1}
+  100%{transform:translateY(calc(var(--amp,1.5) * 1.8px));opacity:0}
+}
+/* 闪电：大部分时间是暗的，短短一下亮起来，像真在打闪 */
+@keyframes wx-flash{
+  0%,86%,100%{opacity:.9}
+  88%,92%{opacity:.15}
+  90%{opacity:1}
+}
+@keyframes wx-snow{0%,100%{transform:translateY(calc(var(--amp,1.5) * -1px)) rotate(-8deg);opacity:.75}50%{transform:translateY(calc(var(--amp,1.5) * 1.2px)) rotate(8deg);opacity:1}}
+@keyframes wx-fog{0%,100%{transform:translateX(calc(var(--amp,1.5) * -1.1px))}50%{transform:translateX(calc(var(--amp,1.5) * 1.1px))}}
+
+@media (prefers-reduced-motion:reduce){
+  .wx-anim .wx-rays,.wx-anim .wx-core,.wx-anim .wx-cloud,.wx-anim .wx-moon,
+  .wx-anim .wx-drop,.wx-anim .wx-bolt,.wx-anim .wx-flake,.wx-anim .wx-foglines path{animation:none}
+}

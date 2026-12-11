@@ -1,0 +1,168 @@
+{
+ "灵山": {
+  "tag": "湿润",
+  "pdays": 163,
+  "coldMonth": 2.3,
+  "elev": 1496,
+  "gridElev": 1161
+ },
+ "黄山风景区": {
+  "tag": "湿润",
+  "pdays": 163,
+  "coldMonth": -1.7,
+  "elev": 1860,
+  "gridElev": 1604
+ },
+ "庐山风景区": {
+  "tag": "湿润",
+  "pdays": 150,
+  "coldMonth": -0.7,
+  "elev": 1167,
+  "gridElev": 1324
+ },
+ "峨眉山": {
+  "tag": "湿润",
+  "pdays": 271,
+  "coldMonth": 4.2,
+  "elev": 3079,
+  "gridElev": 1301,
+  "lowConf": true
+ },
+ "泰山": {
+  "tag": "半湿润",
+  "pdays": 78,
+  "coldMonth": -5.6,
+  "elev": 1545,
+  "gridElev": 1289
+ },
+ "华山": {
+  "tag": "湿润",
+  "pdays": 115,
+  "coldMonth": -2.7,
+  "elev": 2096,
+  "gridElev": 1886
+ },
+ "玉龙雪山": {
+  "tag": "高寒",
+  "pdays": 149,
+  "coldMonth": -7.6,
+  "elev": 4506,
+  "gridElev": 4289
+ },
+ "天门山": {
+  "tag": "湿润",
+  "pdays": 160,
+  "coldMonth": 0.4,
+  "elev": 1518,
+  "gridElev": 1397
+ },
+ "九华山风景区": {
+  "tag": "湿润",
+  "pdays": 154,
+  "coldMonth": 1.9,
+  "elev": 1342,
+  "gridElev": 741
+ },
+ "武当山": {
+  "tag": "半湿润",
+  "pdays": 100,
+  "coldMonth": 2.1,
+  "elev": 1612,
+  "gridElev": 805,
+  "lowConf": true
+ },
+ "三清山": {
+  "tag": "湿润",
+  "pdays": 177,
+  "coldMonth": -0.3,
+  "elev": 1817,
+  "gridElev": 1599
+ },
+ "天柱山": {
+  "tag": "湿润",
+  "pdays": 151,
+  "coldMonth": -2.3,
+  "elev": 1489,
+  "gridElev": 1280
+ },
+ "梵净山": {
+  "tag": "湿润",
+  "pdays": 207,
+  "coldMonth": -1.4,
+  "elev": 2572,
+  "gridElev": 2080
+ },
+ "五台山": {
+  "tag": "高寒",
+  "pdays": 115,
+  "coldMonth": -11.2,
+  "elev": 3061,
+  "gridElev": 2215,
+  "lowConf": true
+ },
+ "长白山景区": {
+  "tag": "高寒",
+  "pdays": 170,
+  "coldMonth": -21,
+  "elev": 2691,
+  "gridElev": 2369
+ },
+ "武功山景区": {
+  "tag": "湿润",
+  "pdays": 188,
+  "coldMonth": 5.7,
+  "elev": 1918,
+  "gridElev": 949,
+  "lowConf": true
+ },
+ "太白山旅游景区": {
+  "tag": "高寒",
+  "pdays": 146,
+  "coldMonth": -8.7,
+  "elev": 3767,
+  "gridElev": 3191
+ },
+ "嵩山": {
+  "tag": "半湿润",
+  "pdays": 91,
+  "coldMonth": 2.1,
+  "elev": 1494,
+  "gridElev": 532,
+  "lowConf": true
+ },
+ "衡山": {
+  "tag": "湿润",
+  "pdays": 175,
+  "coldMonth": 3.6,
+  "elev": 1300,
+  "gridElev": 921
+ },
+ "恒山": {
+  "tag": "高寒",
+  "pdays": 102,
+  "coldMonth": -9.2,
+  "elev": 2016,
+  "gridElev": 1753
+ },
+ "崂山": {
+  "tag": "偏干",
+  "pdays": 61,
+  "coldMonth": -3.3,
+  "elev": 1132,
+  "gridElev": 898
+ },
+ "四姑娘山": {
+  "tag": "高寒",
+  "pdays": 189,
+  "coldMonth": -15.4,
+  "elev": 3603,
+  "gridElev": 4624
+ },
+ "神农架": {
+  "tag": "湿润",
+  "pdays": 153,
+  "coldMonth": -5,
+  "elev": 3106,
+  "gridElev": 2863
+ }
+}

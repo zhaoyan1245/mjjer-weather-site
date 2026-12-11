@@ -1,0 +1,69 @@
+/* ================= 人机验证层 =================
+   独立样式文件，全部挂在 .wxg- 前缀下，不与 app.css 抢任何类名 */
+.wxg-mask {
+  position: fixed; inset: 0; z-index: 99999;
+  display: none; align-items: center; justify-content: center;
+  padding: 24px;
+  background: radial-gradient(120% 120% at 50% 0%, #16263c 0%, #0a1421 55%, #060d17 100%);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  color: #fff;
+  font: 14px/1.7 -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  animation: wxg-in .28s ease both;
+}
+.wxg-mask.wxg-show { display: flex; }
+@keyframes wxg-in { from { opacity: 0 } to { opacity: 1 } }
+
+.wxg-box {
+  width: min(420px, 100%);
+  padding: 30px 26px 24px;
+  border-radius: 24px;
+  background: rgba(18, 33, 54, .82);
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+  text-align: center;
+}
+
+.wxg-ico {
+  width: 52px; height: 52px; margin: 0 auto 16px;
+  border-radius: 16px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 209, 102, .14);
+  border: 1px solid rgba(255, 209, 102, .3);
+  font-size: 24px;
+}
+
+.wxg-title { margin: 0 0 8px; font-size: 18px; font-weight: 600; letter-spacing: .3px; }
+.wxg-desc { margin: 0 0 20px; font-size: 13px; line-height: 1.8; color: rgba(255, 255, 255, .68); }
+.wxg-desc b { color: #ffd166; font-weight: 600; }
+
+.wxg-slot {
+  display: flex; justify-content: center; align-items: center;
+  min-height: 66px; margin-bottom: 14px;
+}
+.wxg-slot iframe { border-radius: 8px; }
+
+.wxg-tip { min-height: 20px; font-size: 12px; color: rgba(255, 255, 255, .5); }
+.wxg-tip.wxg-bad { color: #ff9b9b; }
+
+.wxg-foot {
+  margin-top: 18px; padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, .1);
+  font-size: 11.5px; line-height: 1.75; color: rgba(255, 255, 255, .38);
+}
+
+.wxg-btn {
+  margin-top: 10px; padding: 9px 22px;
+  border: none; border-radius: 18px; cursor: pointer;
+  background: #fff; color: #12233c;
+  font-size: 13px; font-family: inherit;
+}
+.wxg-btn:disabled { opacity: .55; cursor: default; }
+
+/* 手机：贴底抽屉式，拇指够得到 */
+@media (max-width: 560px) {
+  .wxg-mask { align-items: flex-end; padding: 0; }
+  .wxg-box {
+    width: 100%; border-radius: 22px 22px 0 0;
+    padding: 26px 22px calc(22px + env(safe-area-inset-bottom));
+  }
+}

@@ -1,0 +1,13 @@
+#!/bin/sh
+# 提交前检查。跟着仓库走（core.hooksPath 指向本目录），不要放 .git/hooks。
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# 1) 语法：改过的 js 必须能过 node --check
+for f in $(git diff --cached --name-only --diff-filter=ACM | grep -E '\.js$'); do
+  node --check "$f" 2>/dev/null || { echo "语法错误：$f"; exit 1; }
+done
+
+# 2) 重复定义 / 命名越界：--strict 下历史 warn 也算失败
+[ -f scripts/check-dupes.cjs ] && { node scripts/check-dupes.cjs --strict || exit 1; }
+
+exit 0

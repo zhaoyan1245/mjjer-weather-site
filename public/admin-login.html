@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>登录 · MJJer 工具箱</title>
+<style>
+:root{--bg:#0e1a2b;--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.14);--txt:#e9f0fa;--dim:rgba(233,240,250,.62);--bad:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--txt);background:radial-gradient(1200px 700px at 15% -10%,#1d3a5c 0%,transparent 60%),
+  radial-gradient(900px 600px at 100% 0%,#22415f 0%,transparent 55%),var(--bg)}
+.box{width:100%;max-width:380px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#4f9dff,#7cd0ff);display:flex;align-items:center;justify-content:center;font-size:20px}
+h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.3px}
+.sub{font-size:12px;color:var(--dim);margin-top:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;backdrop-filter:blur(14px)}
+label{display:block;font-size:12px;color:var(--dim);margin-bottom:7px}
+input{width:100%;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--txt);font-size:14px;outline:none}
+input:focus{border-color:rgba(90,169,255,.65)}
+button{width:100%;margin-top:12px;cursor:pointer;border:1px solid transparent;
+  background:linear-gradient(135deg,#3f8ef7,#63b6ff);color:#06182b;font-weight:600;
+  padding:11px 16px;border-radius:11px;font-size:14px;transition:.2s}
+button:disabled{opacity:.5;cursor:not-allowed}
+.err{color:var(--bad);font-size:12.5px;min-height:18px;margin-top:10px}
+.hint{font-size:11.5px;color:var(--dim);margin-top:6px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="box">
+  <header>
+    <div class="logo">🛠</div>
+    <div>
+      <h1>MJJer 工具箱</h1>
+      <div class="sub">运维后台 · 需要口令</div>
+    </div>
+  </header>
+
+  <form class="card" id="f" autocomplete="on">
+    <label for="pw">访问密码</label>
+    <input id="pw" type="password" name="pass" autocomplete="current-password" placeholder="输入密码" autofocus>
+    <button type="submit" id="btn">进入</button>
+    <div class="err" id="err"></div>
+    <div class="hint">口令只在服务端比对，前端不存明文。登录后种一个 12 小时有效的 HttpOnly Cookie，后台页面也只在这之后才会下发。</div>
+  </form>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pass = $('pw').value;
+  if (!pass) return;
+  $('btn').disabled = true;
+  $('err').textContent = '';
+  try {
+    const r = await fetch('/api?admin=login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'pass=' + encodeURIComponent(pass),
+    });
+    const d = await r.json();
+    if (!d.ok) { $('err').textContent = d.msg || '登录失败'; return; }
+    /* Cookie 由服务端种好，这里不用碰 token；带上 sessionStorage 只是让后台页少一次兜底 */
+    try { sessionStorage.setItem('wxa', d.token); } catch (e2) { /* 隐私模式忽略 */ }
+    location.replace('/admin-tools');
+  } catch (err) {
+    $('err').textContent = '请求失败：' + err.message;
+  } finally {
+    $('btn').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

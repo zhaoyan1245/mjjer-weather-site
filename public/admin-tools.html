@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>MJJer 工具箱</title>
+<style>
+:root{--bg:#0e1a2b;--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.14);--txt:#e9f0fa;--dim:rgba(233,240,250,.62);--acc:#5aa9ff;--ok:#38d39f;--warn:#ffc65c;--bad:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--txt);background:radial-gradient(1200px 700px at 15% -10%,#1d3a5c 0%,transparent 60%),
+  radial-gradient(900px 600px at 100% 0%,#22415f 0%,transparent 55%),var(--bg)}
+.wrap{max-width:1000px;margin:0 auto;padding:34px 18px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#4f9dff,#7cd0ff);display:flex;align-items:center;justify-content:center;font-size:19px}
+h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.3px}
+.sub{font-size:12px;color:var(--dim);margin-top:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;backdrop-filter:blur(14px);margin-bottom:16px}
+label{display:block;font-size:12px;color:var(--dim);margin-bottom:7px}
+input{width:100%;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--txt);font-size:14px;outline:none}
+input:focus{border-color:rgba(90,169,255,.65)}
+button{cursor:pointer;border:1px solid var(--line);background:rgba(255,255,255,.1);color:var(--txt);
+  padding:9px 16px;border-radius:10px;font-size:13px;transition:.2s}
+button:hover{background:rgba(255,255,255,.18)}
+button.primary{background:linear-gradient(135deg,#3f8ef7,#63b6ff);border-color:transparent;color:#06182b;font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+/* 右下角轻提示：所有「点了到底有没有反应」的疑问都归它管 */
+#toasts{position:fixed;right:18px;bottom:18px;z-index:99;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{background:#16202f;border:1px solid rgba(148,163,184,.22);border-left:3px solid #4ade80;color:#e2e8f0;font-size:12.5px;line-height:1.5;padding:8px 12px;border-radius:5px;box-shadow:0 8px 24px rgba(0,0,0,.45);max-width:360px;animation:tin .16s ease-out}
+.toast.err{border-left-color:#f87171}
+.toast.warn{border-left-color:#fbbf24}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* 扫描进度条：检测只要几毫秒，做不了真百分比，就用一条来回扫的细线表示「在跑」 */
+.dupline{position:relative;height:2px;margin:0 0 12px;border-radius:2px;overflow:hidden;background:rgba(148,163,184,.12);opacity:0;transition:opacity .18s}
+.dupline.on{opacity:1}
+.dupline i{position:absolute;top:0;left:-40%;height:100%;width:40%;background:linear-gradient(90deg,transparent,#4b8fdd,transparent);animation:dupsweep 1.1s linear infinite}
+@keyframes dupsweep{from{left:-40%}to{left:100%}}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:13px;padding:14px}
+.stat b{display:block;font-size:23px;font-weight:600;letter-spacing:.5px}
+.stat b.srcname{font-size:16px;line-height:1.35;letter-spacing:0;word-break:break-word}
+.stat span{font-size:11.5px;color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--dim);font-size:11.5px;padding:0 8px 9px;border-bottom:1px solid var(--line)}
+td{padding:11px 8px;border-bottom:1px solid rgba(255,255,255,.07);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.tag{display:inline-block;padding:2px 8px;border-radius:7px;font-size:11px;font-weight:600}
+.t-ok{color:var(--ok);background:rgba(56,211,159,.14)}
+.t-fail{color:var(--bad);background:rgba(255,107,107,.14)}
+.t-run{color:var(--warn);background:rgba(255,198,92,.14)}
+.t-idle{color:var(--dim);background:rgba(255,255,255,.08)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+pre{margin:10px 0 0;padding:13px;border-radius:11px;background:rgba(0,0,0,.35);border:1px solid var(--line);
+  max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12px;color:#cfe0f5}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+.hint{font-size:12px;color:var(--dim);margin-top:10px}
+.err{color:var(--bad);font-size:13px;margin-top:10px;min-height:18px}
+.hide{display:none}
+.bar{position:relative;height:6px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;min-width:70px}
+.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:linear-gradient(90deg,#38d39f,#5aa9ff)}
+.bar.warn>i{background:linear-gradient(90deg,#ffc65c,#ff9b42)}
+.bar.bad>i{background:linear-gradient(90deg,#ff8a5b,#ff5a5a)}
+.qin{width:86px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--txt);font-size:12.5px;text-align:right;outline:none}
+.qin:focus{border-color:rgba(90,169,255,.65)}
+.switch{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);cursor:pointer}
+.switch input{width:auto;margin:0}
+.badge{display:inline-block;padding:1px 6px;border-radius:6px;font-size:10.5px;margin-left:6px}
+.b-prec{color:#8fe3c4;background:rgba(56,211,159,.14)}
+.b-est{color:#ffd08a;background:rgba(255,198,92,.14)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">🛠</div>
+    <div>
+      <h1>MJJer 工具箱</h1>
+      <div class="sub">运维后台 · 用量与告警</div>
+    </div>
+    <div class="spacer"></div>
+    <button id="btnOut" class="hide" onclick="logout()">退出</button>
+  </header>
+
+
+  <div id="panel" class="hide">
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <div><b style="font-size:14px">景区库</b></div>
+        <div class="spacer"></div>
+        <button onclick="loadAll(1)">刷新</button>
+      </div>
+      <div class="grid" id="stats"></div>
+      <div class="hint" id="buildInfo"></div>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)">
+        <div class="hint" id="pyHint" style="margin:0">拼音索引 读取中…</div>
+        <div class="spacer"></div>
+        <button id="btnPy" onclick="buildPy(this)">重建拼音库</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:12px">
+        <div><b style="font-size:14px">数据源状态</b></div>
+        <div class="spacer"></div>
+        <button onclick="probeHf()">立即探测华风</button>
+        <button onclick="resetSrc('huafeng')">重置华风熔断</button>
+      </div>
+      <div class="grid" id="srcs"></div>
+      <div class="hint" id="srcHint">华风额度每天 450 次（官方 500，留余量）；巡检只在熔断或出现失败时发请求，恢复后自动切回。</div>
+    </div>
+
+
+    <div class="card">
+      <div class="row" style="margin-bottom:12px">
+        <div><b style="font-size:14px">API 用量</b><span class="hint" style="margin-left:8px" id="usMonth"></span></div>
+        <div class="spacer"></div>
+        <button onclick="runGuard()">立即检查告警</button>
+        <button onclick="saveUsage()">保存设置</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>来源</th><th style="text-align:right">今日</th><th style="text-align:right">本月累计</th>
+            <th style="text-align:right">月度配额</th><th style="text-align:right">剩余</th><th style="width:110px">占比</th>
+          </tr>
+        </thead>
+        <tbody id="usTable"></tbody>
+      </table>
+      <div class="row" style="margin-top:16px;gap:14px">
+        <div style="flex:1;min-width:220px">
+          <label for="usEmail">告警收件邮箱</label>
+          <input id="usEmail" type="email" placeholder="留空则不发送" onkeydown="if(event.key==='Enter')saveUsage()">
+        </div>
+        <div style="width:120px">
+          <label for="usTh">阈值 %</label>
+          <input id="usTh" type="number" min="30" max="99" step="5">
+        </div>
+        <label class="switch" style="margin-top:18px"><input id="usOn" type="checkbox"> 启用告警</label>
+      </div>
+      <div class="hint" id="usHint">每小时检查一次（:25 分），同一个月内每个源只提醒一次。改完记得点保存。</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">景区数据体检</b>
+          <div class="hint" style="margin:4px 0 0">每天 04:10 本地跑一遍：坐标是否落在它自述的省份里、山岳类景区的海拔是不是取到了山脚。只报不修 —— 自动改库会被名字模糊匹配和 DEM 误采带偏，修复必须在这里逐条确认。</div>
+        </div>
+        <div class="spacer"></div>
+        <button onclick="loadScenic(1)">重新体检</button>
+      </div>
+      <div class="grid" id="saStats"></div>
+      <div id="saBody"></div>
+      <div class="hint" id="saHint">正在体检…</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">景区站扫描</b>
+          <div class="hint" style="margin:4px 0 0">每周日 04:10 自动跑：拉全国站号表 → 逐站取实况用气压反算海拔 → 与景区表对撞。限速 3.8 次/秒、并发 4，单轮约 12 分钟；失败率超 30% 自动中止并冷却 6 小时。</div>
+        </div>
+        <div class="spacer"></div>
+        <button onclick="runScan()">立即扫描</button>
+      </div>
+      <div class="hint" id="scanHint">尚未扫描</div>
+      <div id="scanList"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">华风额度与限流</b>
+          <div class="hint" style="margin:4px 0 0">额度只认平台响应头 <code>x-ratelimit-remaining-day</code>，本地计数只在拿不到响应头时兜底。429 是 5 次/秒的秒级限频，跟当日额度是两回事——以前把它当成"额度用尽"，才出现"显示额度满、实际还能调"的错位。</div>
+        </div>
+        <div class="spacer"></div>
+        <button onclick="loadHf()">刷新</button>
+      </div>
+      <div class="grid" id="hfStats"></div>
+      <div class="hint" id="hfHint">正在读取…</div>
+      <div id="hfLimit"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">山名景区海拔核查</b>
+          <div class="hint" style="margin:4px 0 0">名字带山/峰/岭/岳、但海拔低于 900m 的景区，逐个用 9km 网格取最高点比对。DEM 只能判量级、定不了值（实测普遍偏低 70~300m），所以这里只出"可疑"，改动必须人工填真实海拔。</div>
+        </div>
+        <div class="spacer"></div>
+        <button onclick="runElevScan()">继续扫一批</button>
+        <button onclick="loadElevScan()">刷新</button>
+      </div>
+      <div id="esBar"></div>
+      <div id="esList"></div>
+      <div class="hint" id="esHint">正在读取…</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">景区坐标重合检测</b>
+          <div class="hint" style="margin:4px 0 0">两条不同景区被填成同一个经纬度。这不是精度问题，是同一次地理编码结果被反复写进不同条目。除了括号里写着同一个景区群的（镇江三山、矮寨·德夯那种，坐标本来就该共用一个中心），其余一律标红待核——机器分不清「两个相邻真景点」和「两条抄错坐标的记录」，白龟湖和龟山湖坐标一模一样，从字段上完全看不出异常，只能人工过。湖泊账本按坐标取气温，坐标抄错，水温就整条是别人的。</div>
+        </div>
+        <div class="spacer"></div>
+        <button id="dupBtn" onclick="loadDup()">重新检测</button>
+      </div>
+      <div class="dupline" id="dupBar"><i></i></div>
+      <div class="grid" id="dupStats"></div>
+      <div id="dupList" style="margin-top:12px"></div>
+      <div class="hint" id="dupHint">正在读取…</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <div><b style="font-size:14px">湖泊账本与 NASA Earthdata</b>
+          <div class="hint" style="margin:4px 0 0">湖面水温以本地账本为主：SQLite 里逐日递推，不依赖任何外部接口，所以 Open-Meteo 或 wttr 全挂了它也照常出数。Earthdata 是<i>校准源</i>——用卫星夜间地表温度反过来校正账本的推算偏差。token 由容器内脚本每天 05:40 自检，剩余 21 天内原地换票续期，结果会发邮件。</div>
+        </div>
+        <div class="spacer"></div>
+        <button onclick="loadLake()">刷新</button>
+        <button onclick="runLakeJob()">立即自检 token</button>
+      </div>
+      <div class="grid" id="lkStats"></div>
+      <div id="lkEarth" style="margin-top:12px"></div>
+      <div id="lkCheck" style="margin-top:12px"></div>
+      <div id="lkInsight" style="margin-top:12px"></div>
+      <div class="hint" id="lkHint">正在读取…</div>
+      <div id="lkLog" class="hide"></div>
+    </div>
+
+    <div class="card">
+      <div style="margin-bottom:12px"><b style="font-size:14px">定时任务</b></div>
+      <table>
+        <thead><tr><th>任务</th><th>状态</th><th>上次运行</th><th>耗时</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+      <div class="hint">任务跑在容器内部（Node 调度器，对齐东八区整分钟），也可在这里手动跑一次。</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:6px">
+        <b style="font-size:14px" id="logTitle">日志</b>
+        <div class="spacer"></div>
+        <button id="btnLog" class="hide" onclick="hideLog()">收起</button>
+      </div>
+      <pre id="log" class="hide"></pre>
+      <div class="hint" id="logHint">点任务右侧「日志」查看最近输出。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+let token = '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* 用户主动点击的标记：15 秒自动轮询也会调刷新函数，
+   那些静默刷新不能弹提示，否则右下角会一直闪 */
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.closest && e.target.closest('button')) window.__uc = Date.now();
+}, true);
+const userActed = () => !!(window.__uc && Date.now() - window.__uc < 1500);
+
+function toast(msg, kind) {
+  let box = document.getElementById('toasts');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'toasts';
+    document.body.appendChild(box);
+  }
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; }, 2000);
+  setTimeout(() => el.remove(), 2400);
+  while (box.children.length > 4) box.firstChild.remove();
+}
+
+/* 按钮上锁：防连点，同时给出「真的在跑」的即时反馈 */
+function busy(btn, text) {
+  if (!btn || btn.disabled) return null;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = text || '处理中…';
+  return () => { btn.disabled = false; btn.textContent = old; };
+}
+const clickedBtn = () => (window.event && window.event.target && window.event.target.tagName === 'BUTTON') ? window.event.target : null;
+
+async function api(qs, opt) {
+  const r = await fetch('/api?' + qs, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opt || {}));
+  return r.json();
+}
+
+function showPanel() {
+  /* 能走到这里，说明服务端已经验过 cookie（没验过根本不会下发这一页） */
+  $('panel').classList.remove('hide');
+  $('btnOut').classList.remove('hide');
+  loadAll();
+  if (!window.__t) window.__t = setInterval(() => { loadAll(); }, 15000);
+}
+async function logout() {
+  token = '';
+  try { sessionStorage.removeItem('wxa'); } catch (e) { /* 隐私模式忽略 */ }
+  if (window.__t) { clearInterval(window.__t); window.__t = 0; }
+  try { await fetch('/api?admin=logout', { credentials: 'same-origin' }); } catch (e) { /* 断网也照样跳 */ }
+  location.replace('/admin-login');
+}
+
+async function loadAll(byUser) {
+  try {
+    const [st, jb, sc, mc, us] = await Promise.all([
+      api('admin=stats&token=' + token),
+      api('admin=jobs&token=' + token),
+      api('admin=src&token=' + token),
+      api('admin=mcp&token=' + token).catch(() => null),
+      api('admin=usage&token=' + token).catch(() => null),
+    ]);
+    if (us && us.ok) renderUsage(us);
+    if (st.ok) renderStats(st); else if (st.msg) return logout();
+    if (jb.ok) renderJobs(jb.jobs);
+    if (sc.ok && mc && mc.ok) { sc.mcp = mc.mcp; sc.mcpErr = mc.err; }
+    if (sc.ok) renderSrc(sc);
+    if (!window.__sa) { window.__sa = 1; loadScenic(); loadHf(1); loadElevScan(); loadLake(); loadDup(); }
+    else { loadHf(1); loadLake(); }
+    /* byUser 而不是 userActed()：15 秒轮询常在点击后 1 秒内撞上，
+       用时间窗判断会把轮询也算成用户操作，右下角就会莫名弹一条 */
+    if (byUser) toast('已刷新 · ' + hhmmss());
+  } catch (e) {
+    if (byUser) toast('刷新失败：' + e.message, 'err');
+  }
+}
+
+
+/* ---------- 景区数据体检 ---------- */
+let saData = null;
+async function loadScenic(force) {
+  const btn = force ? clickedBtn() : null;
+  const unlock = busy(btn, '体检中…');
+  try {
+    const r = await api('admin=scenic&token=' + token);
+    if (!r || !r.ok) { $('saHint').textContent = (r && r.msg) || '体检失败'; return; }
+    saData = r;
+    renderScenic(r);
+    if (btn) toast('体检完成 · ' + r.total + ' 条景区 · ' + hhmmss());
+  } catch (e) {
+    $('saHint').textContent = '体检失败：' + e.message;
+    if (btn) toast('体检失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+function renderScenic(r) {
+  const card = (n, t, c) => '<div class="stat"><b' + (c ? ' style="color:' + c + '"' : '') + '>' + n + '</b><span>' + t + '</span></div>';
+  $('saStats').innerHTML =
+    card(r.total, '景区总数') +
+    card(r.bad.length, '坐标越界', r.bad.length ? '#c0392b' : '') +
+    card(r.elevSuspect.length, '海拔可疑', r.elevSuspect.length ? '#b9770e' : '') +
+    card(r.verified || 0, '已核实低海拔') +
+    card(r.patched.length, '人工校正') +
+    card(r.applied.length, '已确认修过');
+  let h = '';
+  if (r.err) h += '<div class="err">' + esc(r.err) + '</div>';
+  if (r.bad.length) {
+    h += '<div class="hint" style="margin:10px 0 6px">坐标越界（这些点已拒绝出图，不会拿错坐标取天气）：</div>';
+    h += '<table><thead><tr><th>景区</th><th>省份</th><th>当前坐标</th><th>等级</th></tr></thead><tbody>';
+    r.bad.slice(0, 40).forEach((x) => {
+      h += '<tr><td>' + esc(x.name) + '</td><td class="hint">' + esc(x.province) + '</td><td style="font-variant-numeric:tabular-nums">' + x.lon + ', ' + x.lat + '</td><td class="hint">' + esc(x.level) + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    if (r.bad.length > 40) h += '<div class="hint">另有 ' + (r.bad.length - 40) + ' 条未列出。</div>';
+  }
+  if (r.elevSuspect.length) {
+    h += '<div class="row" style="margin:14px 0 6px"><div class="hint">山岳类景区海拔偏低（按这个数做海拔订正，山上温度会偏高 8~10℃）：</div>'
+      + '<div class="spacer"></div><button onclick="runPeaks()" id="btnPeakRun" title="后台按 DEM 重算全量，约 5~8 分钟，结果写盘并邮件通知">立即重算</button>'
+      + '<button class="primary" onclick="genPeaks()" id="btnPeak" style="margin-left:8px">查看周更候选</button></div>';
+    h += '<div id="saPeaks"></div>';
+  }
+  $('saBody').innerHTML = h;
+  $('saHint').textContent = '体检时间 ' + new Date(r.t).toLocaleString('zh-CN')
+    + ' · 候选只出 diff，勾选后才写库；每周日 03:40 自动重算一遍并发周报邮件。';
+}
+async function genPeaks() {
+  const box = $('saPeaks');
+  if (!box) return;
+  $('btnPeak').disabled = true;
+  $('btnPeak').textContent = '读取中…';
+  box.innerHTML = '<div class="hint">正在读取候选…</div>';
+  try {
+    const r = await api('admin=scenicpeaks&all=1&token=' + token);
+    if (!r || !r.ok) { box.innerHTML = '<div class="err">' + esc((r && r.msg) || '生成失败') + '</div>'; return; }
+    if (!r.list.length) {
+      box.innerHTML = '<div class="hint">还没有候选。周任务在每周日 03:40 自动跑一遍；想马上看就点右上角「立即重算」。</div>';
+      return;
+    }
+    box.__list = r.list;
+    box.__filter = 'low';
+    box.__t = r.t || 0;
+    renderPeaks();
+  } catch (e) {
+    box.innerHTML = '<div class="err">生成失败：' + esc(e.message) + '</div>';
+  } finally {
+    if ($('btnPeak')) { $('btnPeak').disabled = false; $('btnPeak').textContent = '查看周更候选'; }
+  }
+}
+async function runPeaks() {
+  const btn = $('btnPeakRun');
+  if (!confirm('立即在后台重算全量海拔？约 5~8 分钟，跑完会发邮件，期间可关掉页面。')) return;
+  btn.disabled = true;
+  btn.textContent = '已提交…';
+  try {
+    const r = await api('admin=run&job=scenic-peaks&token=' + token);
+    $('saHint').textContent = (r && r.msg) || '已提交，5~8 分钟后回到本卡片刷新即可看到结果。';
+  } catch (e) {
+    $('saHint').textContent = '提交失败：' + e.message;
+  } finally {
+    setTimeout(() => { btn.disabled = false; btn.textContent = '立即重算'; }, 3000);
+  }
+}
+
+function peakFilter(f) {
+  const box = $('saPeaks');
+  if (!box) return;
+  box.__filter = f;
+  renderPeaks();
+}
+function renderPeaks() {
+  const box = $('saPeaks');
+  const all = (box && box.__list) || [];
+  const f = (box && box.__filter) || 'low';
+  const cnt = (k) => all.filter((x) => x.risk === k).length;
+  const list = all.filter((x) => x.risk === f);
+  const tab = (k, label) => '<button onclick="peakFilter(\'' + k + '\')" style="margin-right:6px' + (f === k ? ';font-weight:700' : '') + '">' + label + ' ' + cnt(k) + '</button>';
+  const when = box.__t ? new Date(box.__t).toLocaleString('zh-CN') : '时间未知';
+  let h = '<div class="hint" style="margin:6px 0">候选生成于 ' + when + '（每周日 03:40 自动重算，跑完发邮件）</div>';
+  h += '<div class="row" style="margin:8px 0 6px">' + tab('low', '位移≤4km') + tab('mid', '4~8km') + tab('high', '>8km') + '</div>';
+  if (f === 'high') h += '<div class="hint" style="margin-bottom:6px">位移 8km 以上说明这条记录的原坐标就偏了（采到的是别的山），改海拔没意义，得先修坐标——建议按名字+区县重新查。这里只读不改。</div>';
+  else if (f === 'mid') h += '<div class="hint" style="margin-bottom:6px">位移 4~8km：可能是景区范围大、原点在门口，也可能偏了。勾前看一眼位移方向是否落在同一座山体。</div>';
+  else h += '<div class="hint" style="margin-bottom:6px">位移 ≤4km：网格中心就是这座山，采到的是同一座山的最高点，可直接应用。</div>';
+  h += '<table><thead><tr><th></th><th>景区</th><th>等级</th><th>原海拔</th><th>建议海拔</th><th>位移</th></tr></thead><tbody>';
+  list.slice(0, 80).forEach((x, i) => {
+    const color = x.risk === 'high' ? '#c0392b' : (x.risk === 'mid' ? '#b9770e' : '#2e7d32');
+    const bad = x.gain > 1500 || x.gain < -100;
+    h += '<tr><td>' + (f === 'high' ? '' : '<input type="checkbox" class="sa-pick" data-i="' + i + '"' + (f === 'low' && !bad ? ' checked' : '') + '>') + '</td>'
+      + '<td>' + esc(x.name) + '</td>'
+      + '<td class="hint">' + esc(x.level || '') + '</td>'
+      + '<td style="font-variant-numeric:tabular-nums">' + x.old.elev + ' m</td>'
+      + '<td style="font-variant-numeric:tabular-nums">' + x.next.elev + ' m <span class="hint">(' + (x.gain > 0 ? '+' : '') + x.gain + ')</span>'
+      + (x.gain > 1500 || x.gain < -200 ? ' <span style="color:#c0392b">疑似采错</span>' : '') + '</td>'
+      + '<td style="color:' + color + '">' + x.moveKm + ' km</td></tr>';
+  });
+  h += '</tbody></table>';
+  if (list.length > 80) h += '<div class="hint">另有 ' + (list.length - 80) + ' 条未列出。</div>';
+  if (f !== 'high') {
+    h += '<div class="row" style="margin-top:10px"><div class="hint">勾选后点确认：坐标、海拔一起写入库，并记进 scenic-patch.json，之后导入任务盖不掉。</div>'
+      + '<div class="spacer"></div><button class="primary" onclick="applyPeaks()">应用选中</button></div>';
+  }
+  box.innerHTML = h;
+  box.__page = list.slice(0, 80);
+}
+async function applyPeaks() {
+  const box = $('saPeaks');
+  const list = (box && box.__page) || [];
+  const items = [];
+  document.querySelectorAll('.sa-pick:checked').forEach((el) => {
+    const x = list[Number(el.getAttribute('data-i'))];
+    if (x && !x.err) items.push({ name: x.name, province: x.prov || x.province || '', lat: x.next.lat, lon: x.next.lon, elev: x.next.elev, note: 'DEM 找峰 ' + x.moveKm + 'km' });
+  });
+  if (!items.length) { alert('先勾选要修的条目'); return; }
+  if (!confirm('将修改 ' + items.length + ' 条景区的坐标与海拔，确认？')) return;
+  try {
+    const r = await api('admin=scenicapply&token=' + token, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }),
+    });
+    if (r.ok) {
+      $('saHint').textContent = '已写入 ' + r.done.length + ' 条' + (r.fail.length ? '，失败 ' + r.fail.length + ' 条：' + r.fail.slice(0, 3).join('、') : '') + '；候选已刷新';
+      loadScenic(1);
+      genPeaks();          /* 重新拉候选：应用过的会从列表里消失 */
+    } else $('saHint').textContent = r.msg || '写库失败';
+  } catch (e) { $('saHint').textContent = '写库失败：' + e.message; }
+}
+
+function renderStats(s) {
+  const lv = s.byLevel || {};
+  const card = (n, t) => '<div class="stat"><b>' + n + '</b><span>' + t + '</span></div>';
+  $('stats').innerHTML =
+    card(s.total, '景区总数') +
+    card(lv['5A'] || 0, '5A') +
+    card(lv['4A'] || 0, '4A') +
+    card(s.noelev, '缺海拔') +
+    card(s.geo ? s.geo.pct + '%' : '—', '4A 坐标进度');
+  $('buildInfo').textContent = '构建指纹 ' + s.build + ' · 数据库 ' + s.dbCount + ' 条'
+    + (s.geo ? ' · 4A 采集 ' + s.geo.done + '/' + s.geo.total + '（命中 ' + s.geo.hit + '）' : '');
+  renderPy(s.pinyin, s.total);
+}
+
+/* 拼音索引状态。计数和景区总数对不上是正常的：拼音库只收有名字的条目，
+   景区库里坐标不可信、名字空的会被跳过。 */
+function renderPy(p, total) {
+  const el = $('pyHint');
+  if (!el) return;
+  if (!p || !p.ok) { el.textContent = '拼音索引：未生成（搜索框暂时只能按中文匹配）'; return; }
+  const t = new Date(p.mtime);
+  const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0');
+  /* 条数比景区总数少是正常的：跨省同名景区（二郎山 3 条、九龙山 2 条…）拼音完全相同，
+     主键是 name，会被合并。这里直接说清楚，免得看到 2554 对 2570 以为丢数据了。 */
+  const dup = (total && total > p.count) ? '（' + (total - p.count) + ' 个跨省重名已合并）' : '';
+  el.textContent = '拼音索引 ' + p.count + ' 条' + dup + ' · ' + Math.round(p.size / 1024) + ' KB · 最后重建 '
+    + hh + ':' + mm + '（' + agoText(p2ts(p.mtime)) + '）';
+}
+
+/* mtimeMs 转成日志那套 'YYYY-MM-DD HH:MM:SS'，复用 agoText */
+function p2ts(ms) {
+  const d = new Date(ms);
+  const z = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' '
+    + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds());
+}
+
+async function buildPy(btn) {
+  const unlock = busy(btn || clickedBtn(), '重建中…');
+  try {
+    const r = await api('admin=pybuild&token=' + token);
+    if (!r || !r.ok) { toast('重建失败：' + ((r && r.msg) || '未知错误'), 'err'); return; }
+    /* 重建后 stats 才会带新状态，这里直接用返回值，省一次来回 */
+    if (r.pinyin) renderPy(r.pinyin);
+    toast('拼音索引已重建 · ' + r.msg.replace(/^拼音索引\s*/, '').replace(/\s*->.*$/, '') + ' · ' + r.ms + 'ms');
+  } catch (e) {
+    toast('重建失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+
+let __us = null;
+
+const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-CN'));
+
+function renderUsage(u) {
+  __us = u;
+  $('usMonth').textContent = u.month ? u.month.replace('-', ' 年 ') + ' 月' : '';
+  const rows = (u.list || []).filter((s) => s.month || s.quota).map((s) => {
+    const pct = s.pct == null ? null : s.pct;
+    const cls = pct == null ? '' : (pct >= 90 ? 'bad' : (pct >= 70 ? 'warn' : ''));
+    const tag = s.quota ? (s.precise ? '<span class="badge b-prec">精确</span>' : '<span class="badge b-est">估算</span>') : '';
+    return '<tr>'
+      + '<td>' + esc(s.label) + tag + '<div class="hint" style="margin:2px 0 0;font-size:11px">' + esc(s.note || '') + '</div></td>'
+      + '<td style="text-align:right" class="mono">' + fmtN(s.today) + '</td>'
+      + '<td style="text-align:right" class="mono">' + fmtN(s.month) + '</td>'
+      + '<td style="text-align:right"><input class="qin" id="q_' + s.key + '" type="number" min="0" step="100" value="' + (s.quota || 0) + '"></td>'
+      + '<td style="text-align:right" class="mono">' + (s.left == null ? '不限' : fmtN(s.left)) + '</td>'
+      + '<td>' + (pct == null ? '<span class="hint">—</span>'
+          : '<div class="bar ' + cls + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>'
+            + '<div class="hint" style="margin-top:3px;font-size:11px">' + pct + '%</div>') + '</td>'
+      + '</tr>';
+  }).join('');
+  $('usTable').innerHTML = rows || '<tr><td colspan="6" class="hint">还没有记账数据，跑一会儿再看</td></tr>';
+  if (document.activeElement !== $('usEmail')) $('usEmail').value = u.email || '';
+  if (document.activeElement !== $('usTh')) $('usTh').value = u.threshold || 85;
+  $('usOn').checked = u.enabled !== false;
+  $('usHint').textContent = (u.mailReady === false ? '⚠ 发信服务未配置，告警发不出去（还是先填好邮箱）。' : '')
+    + '每小时 :25 检查一次，同一个月内每个源只提醒一次；记账从部署那一刻开始，之前的调用没算进来。改完记得点保存。';
+}
+
+async function saveUsage() {
+  if (!__us) return;
+  const f = new URLSearchParams();
+  f.set('email', $('usEmail').value.trim());
+  f.set('threshold', $('usTh').value || '85');
+  f.set('enabled', $('usOn').checked ? '1' : '0');
+  (__us.list || []).forEach((s) => {
+    const el = document.getElementById('q_' + s.key);
+    if (el) f.set('s_' + s.key, el.value || '0');
+  });
+  const r = await api('admin=usageset&token=' + token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: f.toString(),
+  });
+  /* usHint 是状态栏，每 15 秒的轮询会用 renderUsage 把它刷回说明文字，
+     所以「已保存」写进去会立刻消失——改走 toast */
+  if (r.ok) { toast('设置已保存 · ' + hhmmss()); loadAll(); }
+  else { $('usHint').textContent = r.msg || '保存失败'; toast('保存失败：' + (r.msg || '未知错误'), 'err'); }
+}
+
+async function runGuard() {
+  const unlock = busy(clickedBtn(), '检查中…');
+  try {
+    const r = await api('admin=run&job=api-guard&token=' + token);
+    toast(r.ok ? (r.msg || '已触发用量检查') : ('触发失败：' + (r.msg || '未知错误')), r.ok ? '' : 'err');
+    setTimeout(loadAll, 2500);
+  } catch (e) {
+    toast('触发失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+
+function renderJobs(list) {
+  const stTag = (s) => {
+    if (!s) return '<span class="tag t-idle">未运行</span>';
+    if (s.status === 'running') return '<span class="tag t-run">运行中</span>';
+    if (s.status === 'ok') return '<span class="tag t-ok">成功</span>';
+    return '<span class="tag t-fail">失败</span>';
+  };
+  $('jobs').innerHTML = list.map((j) => {
+    const s = j.state || {};
+    return '<tr><td><b>' + esc(j.name) + '</b><div style="font-size:11.5px;color:var(--dim);margin-top:2px">' + esc(j.desc) + '</div></td>'
+      + '<td>' + stTag(j.state) + '</td>'
+      + '<td class="mono">' + esc(s.end || s.start || '—') + (j.next ? '<div style="font-size:11px;color:var(--dim);margin-top:2px">下次 ' + esc(j.next.slice(5, 16)) + '</div>' : '') + '</td>'
+      + '<td class="mono">' + (s.secs != null ? s.secs + 's' : '—') + '</td>'
+      + '<td style="text-align:right"><button onclick="runJob(\'' + j.name + '\')">运行</button> '
+      + '<button onclick="showLog(\'' + j.name + '\')">日志</button></td></tr>';
+  }).join('');
+}
+
+
+function verdictLabel(v) {
+  return v === 'peak' ? '山顶站·可直接采信' : (v === 'base' ? '山腰站·按海拔推' : '不可用');
+}
+function renderScan(d) {
+  const c = d.cnScan;
+  const box = $('scanList');
+  if (!c) { $('scanHint').textContent = '尚未扫描'; box.innerHTML = ''; return; }
+  const t = new Date((c.t || 0) * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const when = (t.getMonth() + 1) + '-' + pad(t.getDate()) + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+  const sec = c.ms ? Math.round(c.ms / 1000) + 's' : '';
+  $('scanHint').innerHTML = (c.aborted
+    ? '<b style="color:#f87171">' + esc(c.aborted) + '</b>'
+    : '上次扫描 ' + when + ' · 站号 ' + (c.codes || 0) + ' 个 · 高山站 ' + (c.high || 0) + ' 个 · 请求 ' + (c.requests || 0) + ' 次 · 耗时 ' + sec);
+  const rows = (c.matched || []).filter((x) => x.verdict !== 'useless');
+  if (!rows.length) { box.innerHTML = '<div class="hint">这一轮没有匹配到可接入的景区站。</div>'; return; }
+  box.innerHTML = '<table><thead><tr><th>景区</th><th>建议站号</th><th>站海拔</th><th>与目标差</th><th>判定</th><th style="text-align:right">操作</th></tr></thead><tbody>'
+    + rows.map((x) => {
+      const same = x.configured === x.cn;
+      return '<tr><td>' + esc(x.scenic) + '<div class="hint" style="margin:2px 0 0">目标 ' + x.target + 'm' + (x.configured ? ' · 现用 ' + esc(x.configured) : ' · 未配站') + '</div></td>'
+        + '<td>' + esc(x.cn) + '<div class="hint" style="margin:2px 0 0">' + esc(x.siteName || '') + '</div></td>'
+        + '<td>' + x.siteElev + 'm</td>'
+        + '<td>' + (x.diff > 0 ? '+' : '') + x.diff + 'm</td>'
+        + '<td>' + verdictLabel(x.verdict) + '</td>'
+        + '<td style="text-align:right">' + (same ? '<span class="hint">已接入</span>'
+          : '<button onclick="applyCn(\'' + esc(x.scenic) + '\',\'' + esc(x.cn) + '\')">采纳</button>') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+async function runScan() {
+  if (!confirm('全量扫描约 12 分钟、发出约 2800 次请求（限速 3.8/s）。现在开始？')) return;
+  const unlock = busy(clickedBtn(), '提交中…');
+  try {
+    const d = await api('admin=run&job=cn-scan&token=' + token);
+    toast(d.msg || (d.ok ? '已触发全量扫描 · ' + hhmmss() : '触发失败'), d.ok ? '' : 'err');
+    setTimeout(loadSrc, 3000);
+  } catch (e) {
+    toast('触发失败：' + e.message, 'err');
+  } finally {
+    setTimeout(() => { if (unlock) unlock(); }, 1500);
+  }
+}
+async function applyCn(scenic, cn) {
+  if (!confirm('把 ' + scenic + ' 的站号改成 ' + cn + '？写入的是覆盖层，可在状态里随时取消。')) return;
+  try {
+    const d = await api('admin=cnapply&scenic=' + encodeURIComponent(scenic) + '&cn=' + encodeURIComponent(cn) + '&token=' + token);
+    toast(d.msg || (d.ok ? '已写入 ' + scenic : '写入失败'), d.ok ? '' : 'err');
+    loadSrc();
+  } catch (e) {
+    toast('写入失败：' + e.message, 'err');
+  }
+}
+
+/* ---------- 华风额度与限流 ---------- */
+/* ---------- 景区坐标重合 ---------- */
+let dupSig = null;
+function hhmmss() {
+  const d = new Date(Date.now() + 8 * 3600e3);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds());
+}
+
+async function loadDup() {
+  const hint = $('dupHint');
+  const bar = $('dupBar');
+  const btn = $('dupBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+  if (bar) bar.classList.add('on');
+  if (hint) hint.textContent = '正在扫景区库…';
+  const t0 = performance.now();
+  try {
+    const j = await api('admin=scenicdup' + (token ? '&token=' + token : ''));
+    if (!j.ok) { if (hint) hint.textContent = j.msg || '读取失败'; return; }
+    renderDup(j);
+    /* 结果和上次一样时也明说一句：否则点了没数字变化，看着像没反应 */
+    const sig = (j.groups || []).map((g) => g.lon + ',' + g.lat + ',' + g.c).join(';');
+    const changed = dupSig === null ? null : (sig !== dupSig);
+    dupSig = sig;
+    const ms = j.ms != null ? j.ms : Math.round(performance.now() - t0);
+    if (hint) {
+      hint.textContent += ' · ' + hhmmss() + ' 检测 · 用时 ' + ms + 'ms'
+        + (changed === null ? '' : (changed ? ' · 与上次不同' : ' · 与上次一致'));
+    }
+  } catch (e) {
+    if (hint) hint.textContent = '检测失败：' + e.message;
+  } finally {
+    /* 本地 SQLite 扫 2570 行只要 10 毫秒左右，进度条一闪就没了、看着还是像没点。
+       留 350ms 只是为了让人看见「确实跑过」，不是虚报耗时——文案里的 ms 是真实值。 */
+    const spent = performance.now() - t0;
+    if (spent < 350) await new Promise((r) => setTimeout(r, 350 - spent));
+    if (bar) bar.classList.remove('on');
+    if (btn) { btn.disabled = false; btn.textContent = '重新检测'; }
+  }
+}
+
+function renderDup(j) {
+  const stat = (n, t, c) => '<div class="stat"><b' + (c ? ' style="color:' + c + '"' : '') + '>' + n + '</b><span>' + t + '</span></div>';
+  const gs = j.groups || [];
+  const cross = gs.filter((g) => g.suspect);
+  const same = gs.filter((g) => !g.suspect);
+  const hitLakes = gs.filter((g) => (g.items || []).some((x) => /湖|泊|海|池|淀|氿|淖|错|措|泽/.test(x.name)));
+
+  $('dupStats').innerHTML =
+    stat(gs.length, '重合组数')
+    + stat(cross.length, '待核（该修）', cross.length ? '#f87171' : '#4ade80')
+    + stat(same.length, '同一景区群（不用动）', '#94a3b8')
+    + stat(hitLakes.length, '涉及水体词', hitLakes.length ? '#fbbf24' : '#4ade80');
+
+  const row = (g, bad) => {
+    const items = (g.items || []).map((x) => {
+      const loc = (x.province || '') + (x.city || '') + (x.county || '');
+      return '<div style="margin:2px 0">· ' + esc(x.name) + ' <span style="color:#94a3b8">' + esc(x.level || '') + (loc ? ' · ' + esc(loc) : '') + '</span></div>';
+    }).join('');
+    return '<div style="padding:9px 11px;margin-bottom:8px;border-left:3px solid ' + (bad ? '#f87171' : '#475569')
+      + ';background:' + (bad ? 'rgba(248,113,113,.06)' : 'rgba(148,163,184,.05)') + ';border-radius:4px">'
+      + '<div style="font-size:12px;color:#94a3b8">' + g.c + ' 条 · ' + g.lon + ', ' + g.lat
+      + (bad ? ' <span style="color:#f87171">· 待核' + (g.sameName ? ' · 重名' : '') + (g.coarse ? ' · 坐标粗填' : '') + (g.cross ? ' · 跨市' : '') + '</span>' : ' <span style="color:#94a3b8">· 同一景区群</span>') + '</div>'
+      + '<div style="font-size:12.5px;margin-top:3px">' + items + '</div></div>';
+  };
+
+  $('dupList').innerHTML = (cross.length ? cross.map((g) => row(g, true)).join('') : '')
+    + (same.length ? '<div class="hint" style="margin:10px 0 6px">以下是同一景区群拆成的多条，括号里群名相同，坐标本来就该共用，不用动</div>' + same.map((g) => row(g, false)).join('') : '');
+
+  $('dupHint').textContent = '共 ' + gs.length + ' 组重合，其中 ' + cross.length + ' 组待核。改坐标要连带重算受影响湖泊的账本，所以这里只报告。';
+}
+
+/* ---------- 湖泊账本与 Earthdata ---------- */
+/* 日志行形如：[2026-12-10 19:15:59] earthdata-renew MANUAL token 还有 60 天到期… (163ms) */
+const LOG_COLOR = { ERR: '#f87171', OK: '#4ade80', SKIP: '#94a3b8', MANUAL: '#7dd3fc', FORCE: '#fbbf24' };
+function parseLogLine(line) {
+  const m = /^\[(.+?)\]\s+(\S+)\s+(ERR|OK|SKIP|MANUAL|FORCE)\s+(.*)$/.exec(line.trim());
+  if (!m) return null;
+  return { t: m[1], job: m[2], level: m[3], text: m[4].replace(/\s*\(\d+ms\)$/, '') };
+}
+function agoText(ts) {
+  const d = new Date(String(ts).replace(' ', 'T'));
+  if (isNaN(d.getTime())) return '';
+  const s = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (s < 90) return '刚刚';
+  if (s < 3600) return Math.floor(s / 60) + ' 分钟前';
+  if (s < 86400) return Math.floor(s / 3600) + ' 小时前';
+  return Math.floor(s / 86400) + ' 天前';
+}
+function renderLakeLog(text) {
+  const lg = $('lkLog');
+  if (!text) { lg.classList.add('hide'); lg.innerHTML = ''; return; }
+  lg.classList.remove('hide');
+  const rows = text.split('\n').filter(Boolean).map((ln) => {
+    const p = parseLogLine(ln);
+    if (!p) return '<div style="font-size:12px;color:#94a3b8;padding:2px 0">' + esc(ln) + '</div>';
+    const c = LOG_COLOR[p.level] || '#cbd5e1';
+    return '<div style="font-size:12px;padding:3px 0;display:flex;gap:9px;align-items:baseline;border-bottom:1px solid rgba(148,163,184,.07)">'
+      + '<span style="color:' + c + ';font-weight:600;min-width:56px;font-family:ui-monospace,monospace">' + p.level + '</span>'
+      + '<span style="color:#cbd5e1;flex:1">' + esc(p.text) + '</span>'
+      + '<span style="color:#64748b;white-space:nowrap;min-width:64px;text-align:right" title="' + esc(p.t) + '">' + agoText(p.t) + '</span>'
+      + '</div>';
+  }).join('');
+  lg.innerHTML = '<div class="hint" style="margin-bottom:6px">最近 8 次自检（新的在最上面，右侧是发生时间）</div>' + rows;
+}
+
+let lkData = null;
+async function loadLake() {
+  const hint = $('lkHint');
+  try {
+    const j = await api('admin=lakeboard' + (token ? '&token=' + token : ''));
+    if (!j.ok) { if (hint) hint.textContent = j.msg || '读取失败'; return; }
+    lkData = j;
+    renderLake(j);
+  } catch (e) {
+    if (hint) hint.textContent = '读取失败：' + e.message;
+  }
+}
+
+async function runLakeJob() {
+  const unlock = busy(clickedBtn(), '自检中…');
+  try {
+    const r = await api('admin=run&job=earthdata-renew&token=' + token);
+    if (!(r && r.ok)) { toast('触发失败：' + ((r && r.msg) || '未知错误'), 'err'); return; }
+    /* 等脚本跑完（实测 120～210ms，留足余量），把最新一条结果直接念出来，
+       不用用户自己在下面一长串历史里找 */
+    await new Promise((ok) => setTimeout(ok, 1600));
+    const j = await api('admin=lakeboard' + (token ? '&token=' + token : ''));
+    if (j && j.ok) { lkData = j; renderLake(j); }
+    const first = ((j && j.log) || '').split('\n').filter(Boolean)[0] || '';
+    const p = parseLogLine(first);
+    if (!p) { toast('已触发自检 · ' + hhmmss() + '，结果见下方记录', 'warn'); return; }
+    /* 只认「这次新增的那条」：时间戳跟现在差太远说明任务还没跑完，别把旧账当新结果 */
+    const fresh = Math.abs(Date.now() - new Date(p.t.replace(' ', 'T')).getTime()) < 60000;
+    const kind = p.level === 'ERR' ? 'err' : (p.level === 'OK' ? 'ok' : 'warn');
+    toast((fresh ? '自检结果：' : '最近一次自检（' + agoText(p.t) + '）：') + p.text, kind);
+  } catch (e) {
+    toast('触发失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+
+function renderLake(j) {
+  const b = j.book || {};
+  const e = j.earthdata || {};
+  const ins = j.insight || null;
+  const stat = (n, t, c) => '<div class="stat"><b' + (c ? ' style="color:' + c + '"' : '') + '>' + n + '</b><span>' + t + '</span></div>';
+
+  /* 剩余天数分档：>30 绿，21~30 黄（快进阈值），<21 红（该续了却没续） */
+  const dayColor = e.daysLeft == null ? '#94a3b8'
+    : (e.daysLeft > 30 ? '#4ade80' : (e.daysLeft > 21 ? '#fbbf24' : '#f87171'));
+
+  const iceS = (ins && ins.stats && ins.stats.ice) || null;
+  $('lkStats').innerHTML =
+    stat(b.lakes != null ? b.lakes : '—', '账本湖泊数')
+    + stat(b.rows != null ? b.rows : '—', '逐日记录')
+    + stat((b.from || '—') + ' ~ ' + (b.to || '—'), '覆盖区间')
+    + stat(iceS ? iceS.likely : '—', '可能封冻', iceS && iceS.likely ? '#93c5fd' : null)
+    + stat(e.daysLeft != null ? e.daysLeft + ' 天' : '—', 'token 剩余', dayColor)
+    + stat(b.stale ? b.stale : 0, '断档 > 3 天的湖', b.stale ? '#f87171' : '#4ade80');
+
+  /* Earthdata 明细 */
+  const rows = [];
+  rows.push(['账号', e.user || '未配置']);
+  rows.push(['凭证', e.credsReady ? '已注入（用户名 + 密码）' : '缺 EARTHDATA_USER / EARTHDATA_PASS，无法自动续期']);
+  rows.push(['token 来源', e.fromFile ? '文件 /data/earthdata-token.txt（续期后写这里，立即生效）' : '环境变量种子']);
+  rows.push(['到期时间', e.expiresAt || '—']);
+  rows.push(['剩余天数', e.daysLeft == null ? '—' : e.daysLeft + ' 天' + (e.daysLeft <= 21 ? '（已进入自动续期区间）' : '')]);
+  rows.push(['续期策略', '每天 05:40 自检，剩 21 天内用 renew_token 原地换票；成功/失败都会发邮件，失败 24 小时内只提醒一次']);
+
+  const tr = rows.map(([k, v]) => '<tr><td style="color:#94a3b8;white-space:nowrap;padding:5px 14px 5px 0">' + esc(k)
+    + '</td><td style="padding:5px 0">' + esc(v) + '</td></tr>').join('');
+  $('lkEarth').innerHTML = '<table style="font-size:12.5px;border-collapse:collapse">' + tr + '</table>';
+
+  /* 账本自洽性：账本和景区库是两个文件，这里只查账本自己的条目还站不站得住 */
+  const ck = j.check || {};
+  let chk = '';
+  if (ck.err) {
+    chk = '<div class="hint">体检失败：' + esc(ck.err) + '</div>';
+  } else if (!ck.nearCount && !ck.orphanCount) {
+    chk = '<div style="font-size:12.5px;color:#4ade80">账本自洽：' + (b.lakes || 0) + ' 个湖泊没有疑似重复，也没有来源消失的条目。</div>';
+  } else {
+    if (ck.nearCount) {
+      chk += '<div style="font-size:12.5px;color:#fbbf24;margin-bottom:4px">疑似重复 ' + ck.nearCount + ' 对（相距不足 1.5km 却名字不同，通常是景区改名后旧条目没清）</div>'
+        + '<ul style="margin:0 0 8px;padding-left:18px;font-size:12px;color:#cbd5e1">'
+        + (ck.near || []).slice(0, 5).map((x) => '<li>' + esc(x.a) + ' ⇄ ' + esc(x.b) + ' <span style="color:#94a3b8">' + x.d + 'm</span></li>').join('')
+        + '</ul>';
+    }
+    if (ck.orphanCount) {
+      chk += '<div style="font-size:12.5px;color:#f87171;margin-bottom:4px">来源已消失 ' + ck.orphanCount + ' 条（景区库和库外清单里都查不到这个名字）</div>'
+        + '<div style="font-size:12px;color:#cbd5e1">' + (ck.orphan || []).slice(0, 10).map(esc).join('、') + '</div>';
+    }
+  }
+  $('lkCheck').innerHTML = chk;
+
+  /* 周报 */
+  if (ins && ins.title) {
+    const pts = (ins.points || []).map((p) => '<li style="margin:2px 0">' + esc(p) + '</li>').join('');
+    /* 周报偶尔会塞「无额外提醒」这类空条目，别用告警色渲染，免得不看字也能吓一跳 */
+    const als = (ins.alerts || []).map((a) => {
+      const calm = /^无|^暂不|^一切/.test(a);
+      return '<li style="margin:2px 0;color:' + (calm ? '#94a3b8' : '#fbbf24') + '">' + esc(a) + '</li>';
+    }).join('');
+    $('lkInsight').innerHTML = '<div style="padding:10px 12px;background:rgba(110,180,255,.07);border-left:3px solid #4b8fdd;border-radius:4px">'
+      + '<div style="font-size:12.5px"><b>' + esc(ins.title) + '</b> <span style="color:#94a3b8">· ' + esc(ins.at || '') + ' · ' + (ins.source === 'ark' ? '豆包分析' : '本地汇总') + '</span></div>'
+      + '<div style="font-size:12.5px;margin:6px 0;color:#cbd5e1">' + esc(ins.summary || '') + '</div>'
+      + (pts ? '<ul style="margin:4px 0;padding-left:18px;font-size:12px;color:#cbd5e1">' + pts + als + '</ul>' : '')
+      + '</div>';
+  } else {
+    $('lkInsight').innerHTML = '<div class="hint">还没有生成周报（每周一 07:30 由豆包生成）</div>';
+  }
+
+  renderLakeLog(j.log);
+  $('lkHint').textContent = '数据来自本地 SQLite 与文件，不联网读 NASA，所以 NASA 抽风也不影响这个面板。';
+}
+
+async function loadHf(fromAll) {
+  try {
+    const r = await api('admin=src&token=' + token);
+    if (!r || !r.ok) { $('hfHint').textContent = (r && r.msg) || '读取失败'; return; }
+    const q = r.quota || {};
+    const h = r.hfHeader || {};
+    const day = q.day || 500;
+    const used = q.used || 0;
+    const localLeft = Math.max(0, day - used);
+    const party = (q.partyRem === undefined || q.partyRem === null) ? null : q.partyRem;
+    const pct = Math.min(100, Math.round(used / day * 100));
+
+    let color = '#4ade80';
+    if (pct >= 85) color = '#f87171'; else if (pct >= 65) color = '#fbbf24';
+
+    const stat = (n, t, c) => '<div class="stat"><b' + (c ? ' style="color:' + c + '"' : '') + '>' + n + '</b><span>' + t + '</span></div>';
+    $('hfStats').innerHTML =
+      stat(party === null ? '—' : party, '平台剩余（响应头）', party === null ? '#94a3b8' : (party > 100 ? '#4ade80' : '#f87171'))
+      + stat(localLeft, '本地计数剩余', color)
+      + stat(used + ' / ' + day, '今日已用 / 上限')
+      + stat(h.seen || 0, '响应头见过次数', (h.seen ? '#4ade80' : '#94a3b8'))
+      + stat(h.miss || 0, '响应头缺失次数', (h.miss ? '#f87171' : '#4ade80'))
+      + stat(q.lockedWhy ? '锁定中' : '可用', q.lockedWhy ? ('原因：' + esc(q.lockedWhy)) : '未触发熔断', q.lockedWhy ? '#f87171' : '#4ade80');
+
+    let txt;
+    if (!h.seen) txt = '⚠️ 还没抓到过响应头，额度只能靠本地计数';
+    else if (h.miss > h.seen) txt = '⚠️ 响应头缺失多于命中，平台可能改了头名';
+    else txt = '✅ 响应头正常（命中 ' + h.seen + ' 次 / 缺失 ' + h.miss + ' 次';
+    if (h.seen && h.lastSeen) {
+      const ageMin = Math.round((Date.now() / 1000 - h.lastSeen) / 60);
+      txt += '，最近一次在 ' + (ageMin < 1 ? '1 分钟内' : ageMin + ' 分钟前');
+    }
+    if (h.seen) txt += '）';
+    if (party !== null && localLeft !== party) {
+      txt += ' · 本地计数比平台少算 ' + Math.abs(party - localLeft) + ' 次，下轮请求会自动对账';
+    }
+    $('hfHint').innerHTML = txt;
+
+    const lim = r.limits || [];
+    if (lim.length) {
+      $('hfLimit').innerHTML = '<div style="margin-top:12px"><b style="font-size:13px">最近限流记录</b>'
+        + '<table><thead><tr><th>时间</th><th>状态</th><th>重试</th><th>地址</th></tr></thead><tbody>'
+        + lim.slice(0, 8).map((x) => {
+          const t = new Date((x.t || 0) * 1000);
+          const hh = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0');
+          return '<tr><td>' + hh + '</td><td><span class="tag t-fail">' + (x.status || '?') + '</span></td>'
+            + '<td>' + (x.retryAfter || '—') + '</td><td style="font-size:12px;color:#94a3b8">' + esc((x.url || '').slice(0, 70)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      $('hfLimit').innerHTML = '';
+    }
+    if (fromAll !== 1 && fromAll !== true) toast('华风额度已刷新 · ' + hhmmss());
+  } catch (e) {
+    $('hfHint').textContent = '读取失败：' + e.message;
+    if (fromAll !== 1 && fromAll !== true) toast('读取失败：' + e.message, 'err');
+  }
+}
+
+/* ---------- 山名景区海拔核查 ---------- */
+let esData = null;
+async function loadElevScan() {
+  const btn = clickedBtn();
+  const unlock = busy(btn, '读取中…');
+  try {
+    const r = await api('admin=elevscan&list=1&min=250&token=' + token);
+    if (!r || !r.ok) { $('esHint').textContent = (r && r.msg) || '读取失败'; return; }
+    esData = r;
+    renderElevScan(r);
+    if (btn) toast('已刷新 · 已扫 ' + (r.scanned || 0) + '/' + (r.total || 0));
+  } catch (e) {
+    $('esHint').textContent = '读取失败：' + e.message;
+    if (btn) toast('读取失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+function renderElevScan(r) {
+  const done = r.scanned || 0, total = r.total || 0;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  $('esBar').innerHTML = '<div style="margin-bottom:14px">'
+    + '<div class="row" style="margin-bottom:6px"><span style="font-size:13px">已扫 <b>' + done + '</b> / ' + total + '　待核 ' + ((r.list || []).filter((x) => !x.done).length) + ' 条　已核定 ' + (r.manualCount || 0) + ' 条</span></div>'
+    + '<div style="height:6px;border-radius:3px;background:rgba(148,163,184,.25);overflow:hidden">'
+    + '<div style="height:100%;width:' + pct + '%;background:#4ade80;transition:width .4s"></div></div></div>';
+
+  const list = r.list || [];
+  if (!list.length) {
+    $('esList').innerHTML = '';
+    $('esHint').textContent = done ? '暂无可疑条目（偏差 ≥' + (r.minDiff || 250) + 'm 的为空）' : '还没开扫，点"继续扫一批"';
+    return;
+  }
+  $('esList').innerHTML = '<table><thead><tr><th>景区</th><th>省份</th><th style="text-align:right">当前</th>'
+    + '<th style="text-align:right">DEM 最高点</th><th style="text-align:right">差值</th><th style="text-align:right">操作</th></tr></thead><tbody>'
+    + list.slice(0, 200).map((x, i) => '<tr' + (x.done ? ' style="opacity:.45"' : '') + '>'
+      + '<td>' + esc(x.name) + (x.level ? ' <span class="tag t-idle">' + esc(x.level) + '</span>' : '') + '</td>'
+      + '<td>' + esc(x.province || '') + '</td>'
+      + '<td style="text-align:right">' + (x.elev == null ? '—' : x.elev + 'm') + '</td>'
+      + '<td style="text-align:right">' + (x.dem == null ? '—' : x.dem + 'm') + '</td>'
+      + '<td style="text-align:right;color:#f87171">+' + Math.round(x.diff) + 'm</td>'
+      + '<td style="text-align:right">' + (x.done ? '<span class="tag t-ok">已核定</span>'
+        : '<button onclick="elevFix(' + i + ')">核定</button>') + '</td></tr>').join('')
+    + '</tbody></table>'
+    + (list.length > 200 ? '<div class="hint">仅显示前 200 条（共 ' + list.length + ' 条）</div>' : '');
+  $('esHint').textContent = '按差值从大到小排。点"核定"填真实海拔（山顶值），填完立即写库并记入人工核定表，周任务不会再按 DEM 改回去。';
+}
+async function runElevScan() {
+  const unlock = busy(clickedBtn(), '已提交…');
+  try {
+    const d = await api('admin=run&job=elev-scan&token=' + token);
+    /* 这条不能写进 esHint：3 秒后的 loadElevScan 会把它整块覆盖掉 */
+    if (d && d.ok) toast('已触发海拔核查，一批约 6 分钟 · ' + hhmmss());
+    else toast('触发失败：' + ((d && d.msg) || '未知错误'), 'err');
+  } catch (e) {
+    toast('触发失败：' + e.message, 'err');
+  } finally {
+    setTimeout(() => { if (unlock) unlock(); loadElevScan(); loadJobsSafe(); }, 3000);
+  }
+}
+function loadJobsSafe() { api('admin=jobs&token=' + token).then((d) => { if (d && d.ok) renderJobs(d.jobs); }).catch(() => {}); }
+async function elevFix(i) {
+  const x = esData && esData.list && esData.list[i];
+  if (!x) return;
+  const sugg = x.dem ? '（DEM 参考 ' + x.dem + 'm，仅作量级参考）' : '';
+  const v = prompt('「' + x.name + '」真实海拔，单位米' + sugg + '\n当前库值 ' + (x.elev == null ? '空' : x.elev + 'm') + '，填山顶/主峰海拔：', x.dem || '');
+  if (v === null) return;
+  const elev = Number(v);
+  if (!isFinite(elev) || elev < 0 || elev > 9000) { alert('海拔不合法'); return; }
+  const peak = prompt('主峰名称（可留空）：', '') || '';
+  const note = prompt('备注（可留空，例如资料来源）：', '') || '';
+  try {
+    const r = await api('admin=elevfix&token=' + token, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: x.name, province: x.province, elev, peak, note }),
+    });
+    if (!r || !r.ok) { alert('写入失败：' + ((r && r.msg) || '未知错误')); return; }
+    x.done = true; x.elev = elev;
+    renderElevScan(esData);
+    $('esHint').textContent = '已写入「' + x.name + '」' + elev + 'm';
+    toast('已核定「' + x.name + '」= ' + elev + 'm · ' + hhmmss());
+  } catch (e) { alert('写入失败：' + e.message); }
+}
+
+function renderSrc(d) {
+  const label = { ok: '正常', degraded: '有失败', cooling: '冷却中' };
+  const cls = { ok: 't-ok', degraded: 't-run', cooling: 't-fail' };
+  $('srcs').innerHTML = (d.srcs || []).map((x) => {
+    const extra = x.cooling ? ' · 剩余 ' + Math.ceil(x.left / 60) + ' 分钟' : (x.fail ? ' · 失败 ' + x.fail + ' 次' : '');
+    return '<div class="stat"><b class="srcname">' + esc(x.label) + '</b>'
+      + '<span><span class="tag ' + (cls[x.state] || 't-idle') + '">' + (label[x.state] || x.state) + '</span>'
+      + esc(extra) + '</span></div>';
+  }).join('');
+
+  const q = d.quota || {};
+  const p = d.hfProbe;
+  const parts = [];
+  parts.push('华风今日额度 ' + (q.used || 0) + ' / ' + (q.day || 450) + '（剩 ' + (q.left || 0) + '）');
+  if (p) {
+    const t = new Date((p.t || 0) * 1000);
+    const hh = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+    parts.push('上次巡检 ' + hh + ' ' + (p.ok ? '✅ 可用' : '❌ 不可用')
+      + (p.ok ? '（' + esc(p.name || '') + ' ' + p.temp + '℃，' + p.ms + 'ms）' : '（' + esc(p.msg || '') + '）'));
+  } else {
+    parts.push('尚未巡检');
+  }
+  const om = d.omProbe;
+  if (om) {
+    const t2 = new Date((om.t || 0) * 1000);
+    const hh2 = String(t2.getHours()).padStart(2, '0') + ':' + String(t2.getMinutes()).padStart(2, '0');
+    parts.push('Open-Meteo ' + (om.ok ? '✅ 额度正常' : '❌ ' + esc(om.msg || '')) + '（' + hh2 + ' 探测）');
+  }
+  const cp = d.cnProbe;
+  if (cp) {
+    const t3 = new Date((cp.t || 0) * 1000);
+    const hh3 = String(t3.getHours()).padStart(2, '0') + ':' + String(t3.getMinutes()).padStart(2, '0');
+    const bad = (cp.items || []).filter((x) => !x.ok);
+    const col = (cp.good === cp.total && cp.total) ? '#4ade80' : (cp.good > 0 ? '#fbbf24' : '#f87171');
+    let txt = '景区站 <b style="color:' + col + '">' + (cp.good || 0) + '/' + (cp.total || 0) + '</b> 可用';
+    if (cp.peak || cp.base) txt += '（山顶 ' + (cp.peak || 0) + ' · 山腰 ' + (cp.base || 0) + '）';
+    if (bad.length) txt += ' · 失效：' + bad.map((x) => esc(x.name)).join('、');
+    parts.push(txt + '（' + hh3 + ' 巡检）');
+  } else {
+    parts.push('景区站 尚未巡检');
+  }
+  parts.push('UAPI 备选源 ' + (d.uapiReady ? '已配置' : '未配置'));
+  if (d.mcp) {
+    /* MCP 已并入主容器：running 表示子进程在不在，live.ok 表示它内部的 MCP 是否响应。
+       两个都对才算在线；空闲时是"待命"，不是故障 */
+    const m = d.mcp;
+    const alive = !!(m.running && m.live && m.live.ok);
+    const col = alive ? '#4ade80' : (m.running ? '#f87171' : '#94a3b8');
+    const label = alive ? '在线' : (m.running ? '进程在，工具未响应' : '待命（按需启动）');
+    parts.push('华风 MCP <b style="color:' + col + '">' + label + '</b>（' + ((m.live && m.live.tools) || 0) + ' 个工具' + (m.blocked ? '，熔断中' : '') + '）');
+  } else if (d.mcpErr) {
+    parts.push('华风 MCP <b style="color:#f87171">异常</b> ' + d.mcpErr);
+  }
+  $('srcHint').innerHTML = parts.join(' · ');
+  renderScan(d);
+}
+
+async function probeHf() {
+  const unlock = busy(clickedBtn(), '探测中…');
+  try {
+    const d = await api('admin=probe&token=' + token);
+    toast(d.msg || (d.ok ? '探测完成' : '探测失败'), d.ok ? '' : 'err');
+    loadSrc();
+  } catch (e) {
+    toast('探测失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+async function resetSrc(name) {
+  if (!confirm('确定重置 ' + name + ' 的熔断状态？')) return;
+  const unlock = busy(clickedBtn(), '重置中…');
+  try {
+    const d = await api('admin=srcreset&src=' + encodeURIComponent(name) + '&token=' + token);
+    toast(d.msg || (d.ok ? '已重置 ' + name + ' 的熔断' : '重置失败'), d.ok ? '' : 'err');
+    loadSrc();
+  } catch (e) {
+    toast('重置失败：' + e.message, 'err');
+  } finally {
+    if (unlock) unlock();
+  }
+}
+async function loadSrc() {
+  try {
+    const [d, m] = await Promise.all([
+      api('admin=src&token=' + token),
+      api('admin=mcp&token=' + token).catch(() => null),
+    ]);
+    if (d && d.ok) {
+      if (m && m.ok) { d.mcp = m.mcp; d.mcpErr = m.err; }
+      renderSrc(d);
+    }
+  } catch (e) {}
+}
+
+async function runJob(name) {
+  const btn = clickedBtn();
+  const unlock = busy(btn, '提交中…');
+  try {
+    const d = await api('admin=run&job=' + encodeURIComponent(name) + '&token=' + token, { method: 'POST' });
+    if (!d.ok) toast('触发失败：' + (d.msg || '未知错误'), 'err');
+    else toast('已触发 ' + name + ' · ' + hhmmss() + '，结果看「日志」');
+  } catch (e) {
+    toast('触发失败：' + e.message, 'err');
+  } finally {
+    /* 留 1.2 秒，让人看见按钮确实响应了 */
+    setTimeout(() => { if (unlock) unlock(); loadJobsSafe(); }, 1200);
+  }
+}
+
+async function showLog(name) {
+  const d = await api('admin=log&job=' + encodeURIComponent(name) + '&token=' + token);
+  $('logTitle').textContent = '日志 · ' + name;
+  $('log').textContent = d.ok ? (d.log || '(空)') : '读取失败';
+  $('log').classList.remove('hide');
+  $('btnLog').classList.remove('hide');
+  $('logHint').classList.add('hide');
+}
+function hideLog() {
+  $('log').classList.add('hide');
+  $('btnLog').classList.add('hide');
+  $('logHint').classList.remove('hide');
+}
+
+/* token 只是让请求少走一次 cookie 兜底；拿不到也有 cookie */
+try { token = sessionStorage.getItem('wxa') || ''; } catch (e) { token = ''; }
+showPanel();
+</script>
+</body>
+</html>

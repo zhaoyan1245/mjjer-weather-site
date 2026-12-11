@@ -1,0 +1,23 @@
+{
+  "name": "weather-app",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "node scripts/check-dupes.cjs",
+    "prebuild": "node scripts/check-dupes.cjs --strict",
+    "build": "vite build",
+    "preview": "vite preview",
+    "postinstall": "git config core.hooksPath scripts/git-hooks 2>/dev/null || true",
+    "deploy:ui": "python3 scripts/upload_ui.py"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^5.4.11"
+  }
+}

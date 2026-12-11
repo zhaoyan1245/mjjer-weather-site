@@ -1,0 +1,152 @@
+/* ===== scenic.css — 景区模式（.sc-*）：头部 / 剖面 / 观景分 / 十天窗口 =====
+   由 app.css 按域拆分而来，顺序即层叠顺序，勿随意调整 @import 次序 */
+
+/* ================= 景区模式 ================= */
+.sc{margin-top:2px}
+.sc-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.sc-tag{font-size:9px;font-weight:700;letter-spacing:.06em;padding:2.5px 6px;border-radius:6px;
+  background:linear-gradient(140deg,#9be3c8,#4fbf95);color:#0d3327}
+.sc-head b{font-size:14px;font-weight:600;letter-spacing:.2px}
+.sc-elev{font-size:10px;opacity:.55;font-variant-numeric:tabular-nums}
+
+/* 海拔档位：山顶 / 山腰 / 山脚。景区默认给的是主峰海拔（泰山 1545m），
+   游客常要的是山门（红门 250m），两者差 8℃ 以上，所以给一条可切换的档位条 */
+.sc-tier{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:7px 0 0}
+.sc-tier-cap{font-size:9.5px;opacity:.45;letter-spacing:.04em}
+.sc-tier-btn{display:inline-flex;align-items:baseline;gap:3px;font-size:10.5px;line-height:1;
+  padding:4.5px 8px;border-radius:8px;cursor:pointer;color:inherit;
+  border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.07);
+  transition:.16s;font-variant-numeric:tabular-nums}
+.sc-tier-btn i{font-style:normal;font-size:9px;opacity:.55}
+.sc-tier-btn:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.32)}
+.sc-tier-btn.on{background:linear-gradient(140deg,rgba(155,227,200,.9),rgba(79,191,149,.9));
+  color:#0d3327;border-color:transparent;font-weight:600}
+.sc-tier-btn.on i{opacity:.7}
+/* 待定态：点了但数据还在路上。给一条扫光，明确「已收到点击、正在换」，
+   而不是让档位条一直停在旧档上不动 */
+.sc-tier-btn.pend{position:relative;border-color:rgba(155,227,200,.55);overflow:hidden}
+.sc-tier-btn.pend::after{content:'';position:absolute;inset:0;
+  background:linear-gradient(100deg,transparent 20%,rgba(155,227,200,.45) 50%,transparent 80%);
+  transform:translateX(-100%);animation:sc-tier-sweep 1.05s linear infinite}
+@keyframes sc-tier-sweep{to{transform:translateX(100%)}}
+.sc-tier-btn.pend.on::after{background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.55) 50%,transparent 80%)}
+/* 推算角标：山脚来自 DEM 而非核定山门时必须能被一眼看出来 */
+.sc-tier-est{font-style:normal;font-size:8px;line-height:1;padding:1.5px 3px;border-radius:4px;
+  margin-left:1px;align-self:center;border:1px solid rgba(255,214,102,.55);
+  background:rgba(255,214,102,.16);color:#ffe08a}
+.sc-tier-btn.on .sc-tier-est{border-color:rgba(13,51,39,.45);background:rgba(13,51,39,.16);color:#0d3327}
+/* 只读的自定义档：虚线底、不可点，只为把「当前不在三档里」说清楚 */
+.sc-tier-btn.ro{cursor:default;border-style:dashed;border-color:rgba(255,255,255,.34);background:rgba(255,255,255,.04)}
+.sc-tier-btn.ro.on{background:rgba(255,255,255,.16);color:inherit;font-weight:600}
+.sc-tier-btn.ro.on i{opacity:.7}
+@media (prefers-reduced-motion: reduce){.sc-tier-btn.pend::after{animation:none;opacity:.35}}
+
+/* 地形徽标：山峰/峡谷/水域/洞穴/人文，跟着标题走 */
+.sc-kind{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:8px;
+  border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.12);transition:.18s;flex:0 0 auto;
+  box-shadow:0 1px 6px rgba(10,30,60,.18) inset}
+.sc-kind svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round}
+.sc-kind.k-peak{color:#bfe0ff;border-color:rgba(160,205,255,.42);background:rgba(120,180,255,.14)}
+.sc-kind.k-ridge{color:#c9d8ea;border-color:rgba(190,210,235,.34);background:rgba(180,200,230,.11)}
+.sc-kind.k-valley{color:#a9e6d4;border-color:rgba(140,220,195,.38);background:rgba(110,210,180,.13)}
+.sc-kind.k-water{color:#9fd6ff;border-color:rgba(130,195,255,.4);background:rgba(90,165,255,.14)}
+.sc-kind.k-cave{color:#d3c4f0;border-color:rgba(190,165,235,.36);background:rgba(165,135,225,.13)}
+.sc-kind.k-site{color:#ffd9a8;border-color:rgba(255,205,150,.36);background:rgba(255,190,120,.13)}
+.sc-kind.k-plain{color:#c6e6ad;border-color:rgba(175,225,155,.34);background:rgba(150,215,130,.12)}
+
+.sc-sp-ico{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;
+  margin-right:5px;vertical-align:-2.5px;opacity:.92}
+.sc-sp-ico svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round}
+.sc-sp-ico.k-peak{color:#bfe0ff}
+.sc-sp-ico.k-ridge{color:#c9d8ea}
+.sc-sp-ico.k-valley{color:#a9e6d4}
+.sc-sp-ico.k-water{color:#9fd6ff}
+.sc-sp-ico.k-cave{color:#d3c4f0}
+.sc-sp-ico.k-site{color:#ffd9a8}
+.sc-sp-ico.k-plain{color:#c6e6ad}
+.sc-sp-ico.k-overview{color:#ffe0a3}
+.sc-spot.on .sc-sp-ico{opacity:1;color:#2f74bd}
+.sc-idx{margin-left:auto;font-size:10.5px;padding:3px 8px;border-radius:999px;font-variant-numeric:tabular-nums;
+  border:1px solid rgba(255,255,255,.28);opacity:.9}
+.sc-idx.hi{background:rgba(120,226,180,.22);border-color:rgba(120,226,180,.5)}
+.sc-idx.mid{background:rgba(255,214,102,.2);border-color:rgba(255,214,102,.45)}
+.sc-idx.lo{background:rgba(255,255,255,.08)}
+
+.sc-pair{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0 2px;padding:6px 9px;
+  border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);
+  font-size:10.5px;line-height:1.45;color:rgba(255,255,255,.72)}
+.sc-pair-lo{opacity:.72;font-variant-numeric:tabular-nums}
+.sc-pair i{font-style:normal;opacity:.45}
+.sc-pair-hi{color:#fff;font-weight:600;font-variant-numeric:tabular-nums}
+.sc-pair-note{margin-left:auto;font-size:9.5px;opacity:.5;white-space:nowrap}
+
+.sc-spots{display:flex;gap:6px;overflow-x:auto;margin:9px 0 2px;padding-bottom:2px;scrollbar-width:none}
+.sc-spots::-webkit-scrollbar{display:none}
+.sc-spot{flex:0 0 auto;font:inherit;font-size:11px;line-height:1;padding:6px 10px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.07);color:#fff;opacity:.82;transition:.18s;white-space:nowrap}
+.sc-spot i{font-style:normal;font-size:9px;opacity:.5;margin-left:4px;font-variant-numeric:tabular-nums}
+.sc-spot:hover{opacity:1;background:rgba(255,255,255,.14)}
+.sc-spot.on{background:rgba(255,255,255,.94);color:#1c3a5c;border-color:transparent;font-weight:600;opacity:1}
+.sc-spot .sc-src{font-style:normal;font-size:9px;line-height:1;padding:2px 4px;border-radius:4px;margin-left:5px;
+  letter-spacing:0;vertical-align:1px}
+.sc-spot .src-peak{background:rgba(96,214,156,.22);color:#79e3ae}
+.sc-spot .src-base{background:rgba(255,206,120,.22);color:#ffd88a}
+.sc-spot .src-est{background:rgba(255,255,255,.11);color:rgba(255,255,255,.55)}
+.sc-spot:hover .src-peak,.sc-spot.on .src-peak{background:rgba(18,133,90,.14);color:#12855a}
+.sc-spot:hover .src-base,.sc-spot.on .src-base{background:rgba(154,106,16,.14);color:#9a6a10}
+.sc-spot:hover .src-est,.sc-spot.on .src-est{background:rgba(28,58,92,.1);color:#6b7d90}
+.sc-spot.sc-all{background:rgba(255,214,140,.14);border-color:rgba(255,214,140,.45);color:#ffe6bd;
+  font-weight:600;opacity:.95;margin-right:2px}
+.sc-spot.sc-all:hover{background:rgba(255,214,140,.24);opacity:1}
+.sc-spot.sc-all.on{background:rgba(255,246,225,.96);color:#7a4d12;border-color:transparent}
+.sc-spot.sc-all.on .sc-sp-ico{color:#b0741f}
+
+.sc-sun{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.sun-cell{background:rgba(255,255,255,.085);border:1px solid rgba(255,255,255,.12);border-radius:11px;
+  padding:8px 6px;text-align:center;display:flex;flex-direction:column;gap:2px}
+.sun-cell span{font-size:9.5px;opacity:.6;letter-spacing:.3px}
+.sun-cell b{font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap}
+.sun-cell b.sm{font-size:11.5px}
+.sun-cell small{font-size:8.5px;opacity:.45;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sun-cell.wide{grid-column:span 1}
+.sun-cell.day{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:center;gap:9px;padding:6px 8px}
+.sun-cell.day small{opacity:.4}
+.sun-cell.gold{background:linear-gradient(150deg,rgba(255,201,102,.26),rgba(255,157,66,.14));border-color:rgba(255,201,102,.4)}
+.sun-cell.gold b{color:#ffe0a3}
+.sun-cell.blue{background:linear-gradient(150deg,rgba(108,152,255,.24),rgba(66,104,196,.13));border-color:rgba(140,170,255,.38)}
+.sun-cell.blue b{color:#c3d6ff}
+
+.sc-out{margin-top:10px;display:flex;flex-direction:column;gap:5px}
+.ou{display:grid;grid-template-columns:52px 1fr 38px;align-items:center;gap:7px;column-gap:7px}
+.ou-l{font-size:10.5px;opacity:.72}
+.ou-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.13);overflow:hidden}
+.ou-bar i{display:block;height:100%;border-radius:3px;transition:width .6s cubic-bezier(.22,1,.36,1)}
+.ou-bar i.hi{background:linear-gradient(90deg,#7ee0b8,#3fbe90)}
+.ou-bar i.mid{background:linear-gradient(90deg,#ffe08a,#f0b73c)}
+.ou-bar i.lo{background:linear-gradient(90deg,#9db4cc,#6c8398)}
+.ou-p{font-size:10.5px;text-align:right;font-variant-numeric:tabular-nums;opacity:.92}
+.ou-n{grid-column:2/4;font-size:8.5px;opacity:.42;margin-top:-2px}
+
+.sc-ai{margin-top:10px;font-size:11px;line-height:1.55;padding:9px 11px;border-radius:11px;
+  background:rgba(255,255,255,.075);border:1px solid rgba(255,255,255,.11);opacity:.92;
+  display:flex;align-items:flex-start;gap:7px}
+.sc-ai .ai-badge{position:static;flex:0 0 auto;width:auto;height:auto;margin:1px 0 0;font-size:8.5px;font-weight:700;
+  line-height:1.4;padding:1.5px 4px;border-radius:4px;
+  background:linear-gradient(140deg,#8ec8ff,#5aa6e8);color:#0e2d4d}
+.sc-empty{font-size:10.5px;opacity:.5;text-align:center;padding:10px 0}
+@media(max-width:520px){
+  .sc-sun{grid-template-columns:repeat(2,1fr)}
+  .sun-cell.day{flex-direction:column;gap:1px;padding:6px 4px}
+  .sun-cell.day small{display:none}
+  .sun-cell.day span,.sun-cell.day b{white-space:nowrap;font-size:10.5px}
+  .sc-head b{font-size:13px}
+}
+
+/* 景区模式头部的小天气图标：跟着 sc-head 的基线走，别把行撑高 */
+.sc-wi{display:inline-flex;width:26px;height:26px;margin:-4px 4px 0 0;color:#fff}
+.sc-wi .wi{width:100%;height:100%}
+
+/* 景区头部图标的动画幅度：26px 的小图标，2.6 个 viewBox 单位约等于 10% 摆幅 */
+.sc-wi .wx-anim{--amp:2.6}

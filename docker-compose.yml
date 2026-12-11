@@ -1,0 +1,44 @@
+services:
+  weather-node:
+    # 镜像由 ./rebuild.sh 从 Dockerfile 构建（Node22 + Python3 + 华风 MCP venv），这里只引用，不带 build，
+    # 这样 docker compose up -d / down 都按普通镜像走，不会因为缺 build 参数用错版本
+    image: weather-node:22py
+    container_name: weather-node
+    restart: always
+    # tini 当 PID 1：MCP 子进程被 kill 后由它负责回收，不然会留下僵尸（node 不会 reap 不是自己 spawn 的进程）
+    init: true
+    working_dir: /app
+    command: node /app/server/index.js
+    # 双核 4G 上把预算钉死：V8 堆 256M（超了先 GC，不会被 cgroup 直接 OOM kill），
+    # 容器 384M 留出 non-heap（代码段/socket buffer/字体解析）的余量
+    mem_limit: 384m
+    memswap_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      TZ: Asia/Shanghai
+      WX_DATA: /data
+      STATIC_DIR: /app/public
+      PORT: 80
+      NODE_OPTIONS: --max-old-space-size=256
+      # 华风 MCP 已并入本容器：运行时在 /opt/mcp-venv，由 server/mcp.js 按需 spawn，
+      # 空闲 10 分钟自退，平时零常驻。只监听 127.0.0.1，不出容器网络。
+      # 密钥沿用 .env 里的 HF_MCP_KEY（原来独立容器就是这么映射的）
+      WEATHERCN_OPENAPI_KEY: ${HF_MCP_KEY}
+      MCP_PY: /opt/mcp-venv/bin/python
+      MCP_PROXY: /app/mcp/proxy.py
+      MCP_IDLE_MS: "600000"
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:18081:80"
+    volumes:
+      - ./data:/data
+      - ./public:/app/public:ro
+      - ./server:/app/server:ro
+      - ./scripts:/app/scripts:ro
+      - ./mcp:/app/mcp:ro
