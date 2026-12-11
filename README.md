@@ -86,6 +86,7 @@
 
 - 地点对比：山上与所在城市并排，350 公里内才配对算温差
 - 收藏：城市精确到区县（芜湖·无为），景观模式带到三级景点（黄山·光明顶）
+- 最近访问：成功出数的地点自动记入本地历史（最多 10 条，按访问时间置顶、去重）；顶栏右侧历史按钮点开悬浮面板，可单条移除或一键清空
 - **9:16 分享卡片**：1080×1920 Canvas 本地绘制，右下角带本地生成的二维码，一键存图
 - **准确率看板**：每天记各家对当天的日高低温，次日用再分析实况对账
   - 准确度按 **±2℃ 命中率**算——当天最高温、最低温都在 2℃ 内才算报对，比 MAE 更像人话
@@ -137,7 +138,12 @@ docker compose up -d
 
 打开 `http://127.0.0.1:18081` 即可。
 
-`rebuild.sh` 做三件事：`docker build` 出新镜像、把旧容器备份改名、起新容器并做一次健康检查。镜像里带 Python 3 和 pypinyin，拼音库和 Earthdata 脚本都在容器内跑，宿主机不需要装 node 或 python。
+`rebuild.sh` 做三件事：`docker build` 出新镜像、把旧容器备份改名、起新容器并做一次健康检查。镜像里带 Python 3、pypinyin 和 curl，拼音库、Earthdata 脚本和接口探测都在容器内跑，宿主机不需要装 node 或 python。
+
+### 部署工具与异地备份
+
+- 部署：根目录 `deploy.sh`（后端，md5 双向核对后重启）、`scripts/upload_ui.py`（前端 dist 同步）；免密 ssh/scp 封装在 `tools/vps.sh`、`tools/scp.sh`，容器内跑 js 用 `tools/vps-runjs.sh`。主机与密码只从仓库外的 `~/.wx-deploy.env` 读，脚本里不留明文。
+- 云主机会话结束后文件可能丢失，这套部署脚本在香港 VPS `/opt/weather-node/tools/`、`/opt/weather-node/scripts/` 和 `/opt/weather-node/deploy.sh` 留有一份备份，云环境重置后从这里取回即可。
 
 ## 环境变量
 
@@ -173,6 +179,8 @@ docker compose up -d
 - **景区山顶实测**：[中国天气网](http://www.weather.com.cn) 的景区站（`d1.weather.com.cn/sk_2d/{站号}.html`）。这是网页内部接口，不是官方 API——没有 key、没有配额、也没有稳定性承诺，但它是唯一能直接给到山顶站气压和温度的数据，所以当作海拔订正里最优先的一档（见下方「关于海拔订正」的路线 0）。站号写死在 `scenic.js` 的 `TABLE` 里
 - 海拔重算与模式交叉校验：[Open-Meteo](https://open-meteo.com)（ECMWF / GFS / CMA）
 - 海外格点兜底：[OpenWeatherMap](https://openweathermap.org)，仅在和风 / 华风 / Open-Meteo 都不可用时顶上，口径同为模式格点值，不参与山上锚点校准
+- 城市级兜底：[中央气象台](https://www.nmc.cn) 官网公开 JSON（`/rest/province`、`/rest/weather?stationid=`）。同样是网页内部接口、非官方开放 API，无 key 无配额承诺；只给城市天气出实况与 7 天预报，景区页不走这层，不参与山上锚点订正
+- 香港地区专属：[香港天文台](https://www.hko.gov.hk) 开放数据 JSON（`data.weather.gov.hk/weatherAPI/opendata/weather.php`，`rhrread` 实况 / `fnd` 九天预报 / `flw` 本港预报）。免 key、独立缓存与记账，只在定位落香港时启用，不混进内地兜底链；HKO 不返回风 / 气压 / 能见度 / 云量，这些缺额由 Open-Meteo 格点值补齐，温度、湿度与现象文案仍以 HKO 为准
 - IP 解析与第三源对照：[UApiPro](https://uapis.cn)
 - 底图：Mapbox 暗色 / 高德
 - 雷达：RainViewer
@@ -239,7 +247,8 @@ src/                    前端（Vue 3）
     ├── qr.js           本地二维码编码器（无依赖）
     ├── sharecard.js    分享卡片 Canvas 绘制（1080×1920）
     ├── api.js          接口封装与本地缓存
-    └── fav.js          收藏读写
+    ├── fav.js          收藏读写
+    └── recent.js       最近访问记录读写
 
 server/                 后端（Node 22，零依赖）
 ├── index.js            HTTP 入口：路由 / 静态 / 闸门 / 定位降级编排
@@ -278,7 +287,7 @@ scripts/                一次性与可复用脚本
 ├── upload_ui.py        前端产物同步（带旧 assets 归档）
 └── …
 
-Dockerfile              镜像配方（node:22-alpine + Python 3 + pypinyin）
+Dockerfile              镜像配方（node:22-alpine + Python 3 + pypinyin + curl）
 docker-compose.yml      容器编排（端口绑 127.0.0.1、内存与 CPU 限额、日志轮转）
 rebuild.sh              重建镜像并平滑替换容器
 deploy.sh               增量发版（带 md5 双向核对）
@@ -324,7 +333,7 @@ URL → 限流闸门(gate) → 路由分发 → 后台鉴权(admin) → 业务�
 |---|---|
 | `index.js` | 入口：静态文件、路由、CORS、闸门、登录页 302 拦截 |
 | `core.js` | 配置、文件缓存、HTTP 封装、构建指纹、图标映射、用量记账埋点 |
-| `providers.js` | 所有上游：和风 / 华风 / Open-Meteo / OpenWeatherMap / UApiPro / Mapbox / 中国天气网 |
+| `providers.js` | 所有上游：和风 / 华风 / Open-Meteo / OpenWeatherMap / 中央气象台 / 香港天文台 / UApiPro / Mapbox / 中国天气网 |
 | `weather.js` | 主链路：实况、三源融合曲线、逐日、出行提示、AI 措辞 |
 | `scenic.js` / `scenicdb.js` | 景区点位表、景观计算、SQLite 只读库 |
 | `lake.js` / `lakedb.js` / `lakebook.js` / `lake-src.js` | 湖泊：点位、库、账本、卫星水温源 |
@@ -339,7 +348,8 @@ URL → 限流闸门(gate) → 路由分发 → 后台鉴权(admin) → 业务�
 **降级顺序**是这条链路最要紧的部分，一处挂不会让页面空：
 
 ```
-和风 → 华风 → Open-Meteo（实况+逐日）→ OpenWeatherMap（海外格点兜底）→ UApiPro → 上次的旧缓存 → ALL_FAIL
+内地城市：和风 → 华风 → Open-Meteo（实况+逐日）→ OpenWeatherMap（海外格点兜底）→ 中央气象台（城市级兜底）→ UApiPro → 上次的旧缓存 → ALL_FAIL
+香港地区：香港天文台（HKO 专属，独立链路；失败再退回内地链路）→ 上次的旧缓存 → ALL_FAIL
 ```
 
 前四层都带配额闸门：某个源当天的调用量到了 `monthly/30`，`srcOk()` 直接判它今天不可用，不再打上游换一个 402。这不是省流量，是省时间——超额后每个访客还要白等 200~400ms。
@@ -526,14 +536,14 @@ GPS 被拒、超时、或 `navigator.geolocation` 不存在时降级到这里。
 
 | 层 | 装了什么 | 为什么 |
 |---|---|---|
-| `apk` 系统包 | `python3`、`py3-pip`、`tzdata` | Python 用来跑拼音库生成和 Earthdata 续期；`tzdata` 是因为 Alpine 默认没有时区库，容器内定时任务要靠它对齐东八区 |
+| `apk` 系统包 | `python3`、`py3-pip`、`tzdata`、`curl` | Python 用来跑拼音库生成和 Earthdata 续期；`tzdata` 是因为 Alpine 默认没有时区库，容器内定时任务要靠它对齐东八区；`curl` 供容器内命令行探测外部天气/接口 |
 | `/opt/mcp-venv` 独立 venv | `weatherwork-consumer-mcp==0.3.4` | 华风爱科的点位查询走 MCP 客户端，它有 pydantic、cryptography 等一串依赖 |
 | 系统 `python3` 的 site-packages | `pypinyin` | `scripts/build_pinyin.py` 直接用 `python3 xxx.py` 跑，不走 venv |
 
 **为什么分成两个环境**：MCP 那套依赖重且版本敏感，升级一次可能要动 pydantic 大版本；探测脚本和拼音库只是「读库、算一遍、写回去」，越干净越好。混在一起的结果是某天 MCP 依赖升级，把拼音库生成带崩，而后台只显示「重建失败」，很难往依赖冲突上想。
 
 ```dockerfile
-RUN apk add --no-cache python3 py3-pip tzdata \
+RUN apk add --no-cache python3 py3-pip tzdata curl \
  && python3 -m venv /opt/mcp-venv \
  && /opt/mcp-venv/bin/pip install --no-cache-dir weatherwork-consumer-mcp==0.3.4 \
  && pip3 install --no-cache-dir --break-system-packages pypinyin
@@ -544,6 +554,8 @@ RUN apk add --no-cache python3 py3-pip tzdata \
 **镜像里没有编译工具链**：上面这些依赖在 PyPI 上都有 `musllinux` 预编译 wheel，装完不会残留 gcc / rust，镜像体积没有明显膨胀。如果哪天某个依赖只有源码包，`pip install` 会在这一步失败——这也是为什么版本号写死，不让它自己漂。
 
 **关于 Earthdata**：`scripts/earthdata_renew.py` 只用标准库（`urllib`、`base64`、`json`），不需要 `requests`，所以不用额外装包。湖泊模块不出数据时，先看 `EARTHDATA_USER` / `EARTHDATA_PASS` 有没有配，再跑一次后台的「立即自检」看日志。
+
+**在容器里探测外部接口**：需要临时验证某个天气源/第三方接口时，直接进容器跑，不必在宿主机装工具。容器内现成三种手段——Node 22 自带全局 `fetch`、Python 标准库 `urllib`、以及刚装的 `curl`；脚本文件放到可写的 `/data` 目录再执行（`server/ public/ scripts/ mcp/` 挂载都是只读）。容器内存上限 384M、CPU 1 核，大批量扫描别堆高并发，结果分批落 `/data` 再回捞。Python 侧缺第三方库时优先用 `/opt/mcp-venv` 里的 `httpx`；确需新装系统包，长期依赖要写进上面的 `Dockerfile`，否则重建镜像后会丢。
 
 **镜像自带构建清单**：
 
@@ -571,11 +583,11 @@ docker exec weather-node cat /opt/buildinfo/Dockerfile     # 当时用的配方
 发版分两种：
 
 - **只改前端或 `server/`**：本地 `npm run build` → 把 `dist/` 同步进 `public/` → `docker restart weather-node`。`server/` 是只读挂载，改完重启即可生效，不用重建镜像
-- **改了 `Dockerfile` / 系统依赖**：`sh rebuild.sh` 重建镜像。`node_modules` 和 pip 包都在镜像里，重建后容器内自带 Python 3 与 pypinyin
+- **改了 `Dockerfile` / 系统依赖**：`sh rebuild.sh` 重建镜像。`node_modules` 和 pip 包都在镜像里，重建后容器内自带 Python 3、pypinyin 与 curl
 
 改 `.env` 才需要 `docker compose up -d`。容器端口不对公网，只绑 `127.0.0.1`，外面交给 1Panel / OpenResty / Caddy 之类反代并加 TLS。
 
-容器里没有 `curl`，要验证外部接口就用 `docker exec weather-node node -e "fetch('…')"` 或容器内的 python。
+验证外部接口可直接进容器：`docker exec weather-node curl -s -G "<接口>" --data-urlencode "k=v"`，也可以用 `node -e "fetch('…')"` 或容器内 Python。
 
 ## 许可
 

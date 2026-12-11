@@ -761,6 +761,43 @@ async function omDaily(lat, lon, days) {
   return out;
 }
 
+/* OM 空气质量：和风空气站缺覆盖时（如香港），用 Open-Meteo 空气格点补 AQI/颗粒物 */
+function omAirCat(a) {
+  if (a <= 50) return ['优', 1];
+  if (a <= 100) return ['中等', 2];
+  if (a <= 150) return ['敏感人群不健康', 3];
+  if (a <= 200) return ['不健康', 4];
+  if (a <= 300) return ['很不健康', 5];
+  return ['危险', 6];
+}
+
+async function omAir(lat, lon) {
+  const ck = 'omair:' + rd(lat, 2) + ',' + rd(lon, 2);
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('openmeteo')) return null;
+  const url = 'https://air-quality-api.open-meteo.com/v1/air-quality'
+    + `?latitude=${lat}&longitude=${lon}`
+    + '&current=us_aqi,pm2_5,pm10,ozone&timezone=Asia%2FShanghai';
+  let j = null;
+  try { j = await C.httpJson(url, 3500); } catch (e) { j = null; }
+  if (!j || !j.current) { C.srcResult('openmeteo', false); return null; }
+  const c = j.current;
+  const aqi = int(c.us_aqi);
+  if (!isFinite(aqi)) { C.srcResult('openmeteo', false); return null; }
+  const [cat, level] = omAirCat(aqi);
+  const out = {
+    aqi, level, cat, primary: '',
+    pm25: c.pm2_5 != null ? int(c.pm2_5) : null,
+    pm10: c.pm10 != null ? int(c.pm10) : null,
+    o3: c.ozone != null ? int(c.ozone) : null,
+    pubTime: c.time ? String(c.time).substr(11, 5) : '',
+  };
+  C.srcResult('openmeteo', true);
+  C.cacheWrite(ck, out, 1800);
+  return out;
+}
+
 /* ===================== OpenWeatherMap 兜底（实况 + 逐日） =====================
  * 免费档 100 万次/月、60 次/分。海外格点源，口径与 OM 同：格点值、海平面气压、
  * 现象码比国内源粗。只在和风/华风/OM 都不可用时顶上来；没配 OWM_KEY 整段静默返回 null。 */
@@ -848,6 +885,274 @@ async function owmDaily(lat, lon, days) {
   C.cacheWrite(ck, out, 1800);
   return out;
 }
+
+/* ===================== 香港天文台 HKO（开放数据，免费无 key，仅香港） =====================
+ * data.weather.gov.hk 官方开放 JSON：rhrread 实况、fnd 九天预报、flw 本港预报。
+ * 只覆盖香港及邻近海域，因此仅在定位落香港时独立启用：独立缓存键、独立记账、
+ * 独立后台标签，不混进内地兜底链。rhrread 不返回气压与风要素，这两类字段留空；
+ * 接口非 SLA 承诺，短 TTL 缓存 + 失败静默 null。 */
+const HKO_BASE = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php';
+const HKO_BB = [113.80, 114.45, 22.13, 22.58];
+
+function hkoIsHk(lat, lon, name) {
+  if (/香港|hong\s*kong/i.test(String(name || ''))) return true;
+  const y = Number(lat), x = Number(lon);
+  if (!isFinite(x) || !isFinite(y)) return false;
+  return x >= HKO_BB[0] && x <= HKO_BB[1] && y >= HKO_BB[2] && y <= HKO_BB[3];
+}
+
+/* HKO 天气图标码：50 晴 / 51-52 间晴 / 53-54 骤雨 / 60 多云 / 61 密云 /
+   62-64 雨 / 65 雷暴 / 70-77 夜间 / 83-85 雾霾；80-93 是风/干湿/冷热修饰码 */
+function hkoIcon(code, text) {
+  const c = int(code);
+  if (c === 65) return 'thunder';
+  if ([53, 54, 62, 63, 64].includes(c)) return 'rain';
+  if (c === 50) return 'sun';
+  if ([51, 52, 60].includes(c)) return 'suncloud';
+  if (c === 61) return 'cloud';
+  if ([70, 71, 72, 73, 74, 75, 77].includes(c)) return 'moon';
+  if (c === 76) return 'mooncloud';
+  if ([83, 84, 85].includes(c)) return 'fog';
+  const s = String(text || '');
+  if (/雷/.test(s)) return 'thunder';
+  if (/雪/.test(s)) return 'snow';
+  if (/雨|驟雨/.test(s)) return 'rain';
+  if (/霧|霧|霾|霞/.test(s)) return 'fog';
+  if (/晴|陽光|阳光/.test(s)) return 'sun';
+  if (/多雲|多云/.test(s)) return 'suncloud';
+  return 'cloud';
+}
+
+/* 显著降雨概率 PSR：高中低文案 → 百分比粗映射 */
+function hkoPop(s) {
+  const v = String(s || '');
+  if (/中高/.test(v)) return 65;
+  if (/中低/.test(v)) return 35;
+  if (/高/.test(v)) return 80;
+  if (/中/.test(v)) return 50;
+  if (/低/.test(v)) return 20;
+  return null;
+}
+
+async function hkoGet(dataType) {
+  return C.httpJson(`${HKO_BASE}?dataType=${dataType}&lang=sc`, 5000);
+}
+
+function hkoPick(arr, prefer) {
+  if (!Array.isArray(arr) || !arr.length) return null;
+  return arr.find((x) => x.place && String(x.place).includes(prefer)) || arr[0];
+}
+
+async function hkoNow() {
+  const ck = 'hko:now';
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('hko')) return null;
+  let rhr = null, flw = null;
+  try { rhr = await hkoGet('rhrread'); } catch (e) { rhr = null; }
+  if (!rhr) { C.srcResult('hko', false); return null; }
+  try { flw = await hkoGet('flw'); } catch (e) { flw = null; }
+
+  const t = hkoPick(rhr.temperature && rhr.temperature.data, '香港天文台')
+    || hkoPick(rhr.temperature && rhr.temperature.data, '京士柏');
+  const h = hkoPick(rhr.humidity && rhr.humidity.data, '香港天文台');
+  if (!t || t.value == null || !isFinite(num(t.value))) { C.srcResult('hko', false); return null; }
+
+  const iconArr = Array.isArray(rhr.icon) ? rhr.icon : [];
+  const text = (flw && flw.forecastDesc) || '';
+  const hum = h && h.value != null ? int(h.value) : null;
+  const out = {
+    temp: num(t.value),
+    feelsLike: num(t.value),
+    text: text || '多云',
+    icon: hkoIcon(iconArr[0], text),
+    humidity: hum,
+    windDir: '',
+    windScale: '',
+    windSpeed: null,
+    pressure: null,
+    vis: null,
+    precip: null,
+    cloud: null,
+    dew: C.dew(num(t.value), hum == null ? 60 : hum),
+    obsTime: rhr.updateTime || (flw && flw.updateTime) || '',
+    src: 'hko',
+    srcName: '香港天文台',
+  };
+  C.srcResult('hko', true);
+  C.cacheWrite(ck, out, 600);
+  return out;
+}
+
+async function hkoDaily() {
+  const ck = 'hko:daily';
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('hko')) return null;
+  let j = null;
+  try { j = await hkoGet('fnd'); } catch (e) { j = null; }
+  if (!j || !Array.isArray(j.weatherForecast) || !j.weatherForecast.length) { C.srcResult('hko', false); return null; }
+  const out = j.weatherForecast.map((d) => {
+    const ds = String(d.forecastDate || '');
+    return {
+      date: ds.length === 8 ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}` : '',
+      text: d.forecastWeather || '',
+      icon: hkoIcon(d.ForecastIcon, d.forecastWeather),
+      tempMax: d.forecastMaxtemp && d.forecastMaxtemp.value != null ? num(d.forecastMaxtemp.value) : null,
+      tempMin: d.forecastMintemp && d.forecastMintemp.value != null ? num(d.forecastMintemp.value) : null,
+      pop: hkoPop(d.PSR),
+      windScale: (String(d.forecastWind || '').match(/(\d+)\s*级/) || [])[1] || '',
+    };
+  }).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.tempMax !== null && d.tempMin !== null);
+  if (!out.length) { C.srcResult('hko', false); return null; }
+  C.srcResult('hko', true);
+  C.cacheWrite(ck, out, 1800);
+  return out;
+}
+
+
+/* ===================== 中央气象台 NMC（官网内部 REST，免费无 key） =====================
+ * 接口是 nmc.cn 前端自用的公开 JSON：/rest/province、/rest/province/{省码}、
+ * /rest/weather?stationid=token。非官方开放 API，无 SLA、无配额承诺，因此只做
+ * 城市级兜底：短 TTL 缓存 + 失败静默 null，不参与景区山上锚点订正。
+ * 城市 token 是页面随机串（如庐山 PCWyN），先拉省份/城市表建「名字→token」映射，
+ * 映射表缓存 30 天，避免每次请求遍历。 */
+const NMC_BASE = 'https://www.nmc.cn';
+const NMC_HEADERS = { Referer: NMC_BASE + '/', 'User-Agent': 'Mozilla/5.0 (compatible; wx-weather/1.0)' };
+const NMC_MAP_TTL = 30 * 86400 * 1000;
+const nmcProvCache = { at: 0, list: null };
+const nmcCityCache = new Map();   /* 省码 → { at, list } */
+const nmcNameCache = new Map();   /* 原始名 → { at, v } */
+
+function nmcNorm(s) {
+  return String(s || '').replace(/[（(].*?[)）]/g, '').replace(/[市县区省]$/g, '').trim();
+}
+
+async function nmcProvinces() {
+  if (nmcProvCache.list && Date.now() - nmcProvCache.at < NMC_MAP_TTL) return nmcProvCache.list;
+  const j = await C.httpJson(NMC_BASE + '/rest/province', 5000, NMC_HEADERS);
+  if (!Array.isArray(j)) return nmcProvCache.list || [];
+  nmcProvCache.list = j;
+  nmcProvCache.at = Date.now();
+  return j;
+}
+
+async function nmcCities(provCode) {
+  const hit = nmcCityCache.get(provCode);
+  if (hit && Date.now() - hit.at < NMC_MAP_TTL) return hit.list;
+  const j = await C.httpJson(`${NMC_BASE}/rest/province/${provCode}`, 5000, NMC_HEADERS);
+  const list = Array.isArray(j) ? j : [];
+  nmcCityCache.set(provCode, { at: Date.now(), list });
+  return list;
+}
+
+async function nmcResolve(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  const hit = nmcNameCache.get(raw);
+  if (hit && Date.now() - hit.at < NMC_MAP_TTL) return hit.v;
+  const provs = await nmcProvinces();
+  const target = nmcNorm(raw);
+  let v = null;
+  for (const p of provs) {
+    const cities = await nmcCities(p.code);
+    const exact = cities.find((c) => c.city === raw);
+    const loose = cities.find((c) => nmcNorm(c.city) === target)
+      || cities.find((c) => {
+        const n = nmcNorm(c.city);
+        return n && target && (target.includes(n) || n.includes(target));
+      });
+    const m = exact || loose;
+    if (m) { v = { code: m.code, city: m.city, province: p.name }; break; }
+  }
+  nmcNameCache.set(raw, { at: Date.now(), v });
+  return v;
+}
+
+function nmcIcon(text, isDay) {
+  const s = String(text || '');
+  if (/雷/.test(s)) return 'thunder';
+  if (/雪/.test(s)) return 'snow';
+  if (/雨/.test(s)) return 'rain';
+  if (/雾|霾|沙|尘/.test(s)) return 'fog';
+  if (/晴/.test(s)) return isDay ? 'sun' : 'moon';
+  if (/多云/.test(s)) return isDay ? 'suncloud' : 'mooncloud';
+  return 'cloud';
+}
+
+async function nmcNow(name) {
+  const st = await nmcResolve(name);
+  if (!st) return null;
+  const ck = 'nmcnow:' + st.code;
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('nmc')) return null;
+  const j = await C.httpJson(`${NMC_BASE}/rest/weather?stationid=${encodeURIComponent(st.code)}`, 5000, NMC_HEADERS);
+  if (!j || j.code !== 0 || !j.data || !j.data.real) { C.srcResult('nmc', false); return null; }
+  const r = j.data.real, w = r.weather || {}, wd = r.wind || {};
+  const t = num(w.temperature);
+  if (!isFinite(t)) { C.srcResult('nmc', false); return null; }
+  const hum = int(w.humidity);
+  const pressure = Number(w.airpressure);
+  /* 实况现象缺测（info="-"）时，取当天白天预报文案顶上，别让实况文案空白 */
+  const pd = (j.data.predict && j.data.predict.detail && j.data.predict.detail[0]) || {};
+  const dayInfo = (pd.day && pd.day.weather && pd.day.weather.info) || '';
+  const text = w.info && w.info !== '-' ? w.info : dayInfo;
+  const out = {
+    temp: t,
+    feelsLike: num(w.feelst),
+    text,
+    icon: nmcIcon(text, true),
+    humidity: hum || null,
+    windDir: wd.direct || '',
+    windScale: String(wd.power || '').replace(/级$/, ''),
+    windSpeed: wd.speed != null ? num(wd.speed) : null,
+    pressure: isFinite(pressure) && pressure < 9000 ? int(pressure) : null,
+    vis: null,
+    precip: w.rain != null ? num(w.rain) : null,
+    cloud: null,
+    dew: C.dew(t, hum),
+    obsTime: r.publish_time || '',
+    src: 'nmc',
+    srcName: [r.station && r.station.province, r.station && r.station.city].filter(Boolean).join('·'),
+  };
+  C.srcResult('nmc', true);
+  C.cacheWrite(ck, out, 600);
+  return out;
+}
+
+async function nmcDaily(name) {
+  const st = await nmcResolve(name);
+  if (!st) return null;
+  const ck = 'nmcday:' + st.code;
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('nmc')) return null;
+  const j = await C.httpJson(`${NMC_BASE}/rest/weather?stationid=${encodeURIComponent(st.code)}`, 5000, NMC_HEADERS);
+  if (!j || j.code !== 0 || !j.data || !Array.isArray(j.data.predict.detail) || !j.data.predict.detail.length) {
+    C.srcResult('nmc', false);
+    return null;
+  }
+  const f1 = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+  const out = j.data.predict.detail.map((d) => {
+    const day = d.day || {}, night = d.night || {};
+    const dw = day.weather || {}, nw = night.weather || {};
+    return {
+      date: String(d.date || ''),
+      text: dw.info || nw.info || '',
+      icon: nmcIcon(dw.info || nw.info, true),
+      tempMax: f1(dw.temperature),
+      tempMin: f1(nw.temperature),
+      windDir: (day.wind && day.wind.direct) || '',
+      windScale: (day.wind && day.wind.power) || '',
+    };
+  }).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.tempMax !== null && d.tempMin !== null);
+  if (!out.length) { C.srcResult('nmc', false); return null; }
+  C.srcResult('nmc', true);
+  C.cacheWrite(ck, out, 1800);
+  return out;
+}
+
 
 /* ===================== UAPI IP 解析 =====================
  * 标准源 1 积分：只到「国家 省 市」，用来给三家 IP 库当裁判；
@@ -972,7 +1277,9 @@ module.exports = {
   qwNow, qwDaily, qwDailyN, qwCity, qwHourly, qwHourlyRich,
   qwMinutely, qw15d, qw72h,
   qwAllowed, hfGet, hfKeyByGeo, hfNow, hfDaily, hfDailyN, hfHourly, hfByName, hfKeyFor,
-  omHourly, omHourlyAtElev, omNow, omDaily, mbHourlyAtElev, arkChat, parseLoc,
+  omHourly, omHourlyAtElev, omNow, omDaily, omAir, mbHourlyAtElev, arkChat, parseLoc,
   owmNow, owmDaily,
+  nmcNow, nmcDaily,
+  hkoIsHk, hkoNow, hkoDaily,
   cnSk, cnCode, presToElev, uapiNow, uapiDaily, uapiIp,
 };

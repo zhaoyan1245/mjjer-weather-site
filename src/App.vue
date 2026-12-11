@@ -31,11 +31,13 @@ import WxTip from './components/WxTip.vue'
 import BrowserTip from './components/BrowserTip.vue'
 import PwaTip from './components/PwaTip.vue'
 import { getWeather, getAdvice, getFused, getChart, searchCity, searchPinyin, getLandscape, getScenicAi, getIpGeo, getNowcast,
-         getPrecip, getExtra, getWarn, getLabels, boot, getHist, getVisit } from './lib/api.js'
+         getPrecip, getExtra, getWarn, getLabels, boot, getHist, getVisit,
+         getRecent, removeRecentRemote, clearRecentRemote } from './lib/api.js'
 import { SCENE_OF, NIGHT_ICONS } from './lib/theme.js'
 import { hhmm, isNightHour } from './lib/date.js'
 import { hideBoot } from './lib/boot.js'
 import { readFav, writeFav, toFav, dropLegacy, FAV_LIMIT } from './lib/fav.js'
+import { readRecent, pushRecent, dropRecent, clearRecent, syncLocal } from './lib/recent.js'
 
 const FALLBACK = '116.40,39.90'   // GPS 与 IP 都定位不到时的兜底：北京
 
@@ -67,6 +69,7 @@ const srcWarn = computed(() => {
   if (partialSrc.value === 'uapi') return '和风 / 华风今日额度已用完，当前为 UAPI 备用源（中国气象局公共数据）：有实况与逐日预报，气压 / 云量 / 能见度暂缺'
   if (partialSrc.value === 'openmeteo') return '和风 / 华风今日额度已用完，当前实况与预报来自 Open-Meteo 模式（ECMWF / GFS / CMA），天气现象描述比和风粗一档，气压为海平面气压'
   if (partialSrc.value === 'owm') return '和风 / 华风 / Open-Meteo 均无响应，当前为 OpenWeatherMap 海外格点兜底：现象描述较粗，气压为海平面气压'
+  if (partialSrc.value === 'nmc') return '和风 / 华风 / Open-Meteo / OWM 均无响应，当前为中央气象台城市级兜底：实况与 7 天预报来自官网公开接口，气压 / 云量等字段可能缺测'
   if (!srcFallback.value) return ''
   const preferHf = srcPreferred.value === 'huafeng'
   const fromName = preferHf ? '华风爱科' : '和风天气'
@@ -78,6 +81,7 @@ const srcWarn = computed(() => {
 /* 关注地点：只存坐标，天气各自走 wx:v2 缓存（10 分钟内 F5 不发请求） */
 dropLegacy()
 const favs = ref(readFav())
+const recents = ref(readRecent())
 const curKey = ref('')
 
 const advice = ref('')
@@ -233,6 +237,14 @@ async function load(location, opts) {
       ? Object.assign({}, location, { name: city.value })
       : location
     curLoc.value = lastLoc
+    /* 访问轨迹：服务端已记账并回传最新历史，优先用服务端这份；拉不到再落本地镜像 */
+    if (lastLoc && lastLoc.loc) {
+      if (Array.isArray(data.recent) && data.recent.length) {
+        recents.value = data.recent; syncLocal(data.recent)
+      } else {
+        pushRecent(lastLoc); recents.value = readRecent()
+      }
+    }
     curKey.value = (location && location.loc) || ''
     curPos.value = { lat: location.lat, lon: location.lon }
     locReady.value = true
@@ -250,6 +262,8 @@ async function load(location, opts) {
       : data.source === 'uapi' ? 'UApiPro'
       : data.source === 'openmeteo' ? 'Open-Meteo'
       : data.source === 'owm' ? 'OpenWeatherMap'
+      : data.source === 'nmc' ? '中央气象台'
+      : data.source === 'hko' ? '香港天文台'
       : '和风天气'
     degraded.value = !!data.degraded
     srcPreferred.value = data.preferred || (data.source === 'huafeng' ? 'huafeng' : 'qweather')
@@ -951,6 +965,32 @@ function pick(r) {
   })
 }
 
+/* ---------- 最近访问记录 ---------- */
+function pickRecent(r) {
+  pick({
+    name: r.name, lon: r.lon, lat: r.lat, hf: r.hf,
+    kind: r.scenic ? 'scenic' : 'city',
+    scenicName: r.scenic ? r.name : '',
+    elev: r.elev || 0, level: r.level || '',
+  })
+}
+async function removeRecent(loc) {
+  try {
+    const list = await removeRecentRemote(loc)
+    recents.value = list; syncLocal(list)
+  } catch (e) {
+    dropRecent(loc); recents.value = readRecent()
+  }
+}
+async function clearRecentList() {
+  try {
+    const list = await clearRecentRemote()
+    recents.value = list; syncLocal(list)
+  } catch (e) {
+    clearRecent(); recents.value = []
+  }
+}
+
 /* ---------- 「你在 XX 附近」提示条 ---------- */
 /* 不走 pick()：那个是给搜索结果用的，靠 replaceState 顶掉「搜索」条目。
    从定位首页点进来必须压一层新历史，否则「返回」没地方可回 */
@@ -1330,6 +1370,8 @@ onMounted(async () => {
   syncDockMode()
   /* 访问计数：失败就算了，页脚少一行而已，绝不能拖慢首屏 */
   getVisit().then((j) => { if (j && j.today) visit.value = j }).catch(() => {})
+  /* 最近访问：拉服务端历史（匿名 cookie 识别）；失败就沿用本地镜像，不挡首屏 */
+  getRecent().then((list) => { if (Array.isArray(list)) { recents.value = list; syncLocal(list) } }).catch(() => {})
   window.addEventListener('resize', syncDockMode)
   window.addEventListener('orientationchange', syncDockMode)
   /* 版本握手：刚部署过就清掉本地缓存重新加载，不让旧数据苟着 */
@@ -1455,11 +1497,13 @@ onUnmounted(() => {
       <template v-else>
         <HeaderBar :city="city" :level="cityLevel" :updated="updated" :loading="loading" :search-open="searchOpen"
                    :trail="trail" :can-back="canBack" :about-open="aboutOpen" :nation-open="nationOpen" :mail-open="mailOpen" :cmp-open="cmpOpen" :ledger-open="ledgerOpen" :loc-mode="locMode" :offline="!!offlineAt"
+                   :src-label="srcLabel" :scenic-fallback="scenicFallback"
                    @back="goBack" @home="goHomeFromAnywhere" @about="openAbout" @nation="openNation" @mail="openMail" @compare="openCmp" @share="openShare"
-                   :keyword="keyword" :results="results" :searching="searching"
+                   :keyword="keyword" :results="results" :searching="searching" :recents="recents" :cur-loc="curKey"
                    @toggle-search="toggleSearch" @locate="locate(true)"
                    @update:keyword="keyword = $event" @search-input="onInput"
-                   @pick="pick" @clear="clearKw">
+                   @pick="pick" @clear="clearKw"
+                   @pick-recent="pickRecent" @remove-recent="removeRecent" @clear-recent="clearRecentList">
           <template #back>
             <BackBtn v-if="canBack && dockMode === 'top'" variant="inline" @back="goBack" />
           </template>

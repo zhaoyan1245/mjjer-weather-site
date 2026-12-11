@@ -220,10 +220,14 @@ export async function drawShareCard(p) {
   }
 
   const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
+  /* 按设备像素比放大 backing store：CSS 坐标仍按 1080×1920 写，
+     ctx.scale 后文字/线条在 Retina 屏不发虚；dpr 上限 2，避免导出图过大 */
+  const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2)
+  cv.width = Math.round(W * dpr)
+  cv.height = Math.round(H * dpr)
   const ctx = cv.getContext('2d')
   if (!ctx) throw new Error('canvas-unsupported')
+  ctx.scale(dpr, dpr)
 
   paintBackdrop(ctx, !!data.night)
   paintMountains(ctx, !!data.night)

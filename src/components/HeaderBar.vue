@@ -1,8 +1,10 @@
 <script setup>
 import SearchBox from './SearchBox.vue'
+import RecentMenu from './RecentMenu.vue'
+import { computed } from 'vue'
 import { mailOn } from '../lib/mbkey.js'
 
-defineProps({
+const props = defineProps({
   city: { type: String, default: '' },
   level: { type: String, default: '' },
   updated: { type: String, default: '--:--' },
@@ -11,6 +13,8 @@ defineProps({
   keyword: { type: String, default: '' },
   results: { type: Array, default: () => [] },
   searching: { type: Boolean, default: false },
+  recents: { type: Array, default: () => [] },
+  curLoc: { type: String, default: '' },
   trail: { type: Array, default: () => [] },
   canBack: { type: Boolean, default: false },
   aboutOpen: { type: Boolean, default: false },
@@ -19,9 +23,18 @@ defineProps({
   mailOpen: { type: Boolean, default: false },
   cmpOpen: { type: Boolean, default: false },
   nationOpen: { type: Boolean, default: false },
-  locMode: { type: String, default: '' }
+  locMode: { type: String, default: '' },
+  /* 当前命中的天气源名称，及其区县站兜底标记 */
+  srcLabel: { type: String, default: '' },
+  scenicFallback: { type: Boolean, default: false }
 })
-defineEmits(['toggle-search', 'locate', 'update:keyword', 'search-input', 'pick', 'clear', 'back', 'home', 'about', 'mail', 'compare', 'share', 'nation'])
+defineEmits(['toggle-search', 'locate', 'update:keyword', 'search-input', 'pick', 'clear', 'back', 'home', 'about', 'mail', 'compare', 'share', 'nation', 'pick-recent', 'remove-recent', 'clear-recent'])
+
+/* 顶部并排展示的天气源名；区县站兜底时附短后缀，缓存状态由离线文案另行说明 */
+const srcName = computed(() => {
+  const label = props.srcLabel || '和风天气'
+  return props.scenicFallback ? label + '（区县站）' : label
+})
 </script>
 
 <template>
@@ -36,6 +49,7 @@ defineEmits(['toggle-search', 'locate', 'update:keyword', 'search-input', 'pick'
       <span v-if="i" class="sep">›</span>
       <span class="c" :class="{ last: i === trail.length - 1 }">{{ t }}</span>
     </template>
+    <span v-if="srcLabel && !aboutOpen && !cmpOpen && !mailOpen && !nationOpen && !ledgerOpen" class="crumb-src">使用的天气源：<b class="cs-name">{{ srcName }}</b></span>
   </nav>
 
   <div v-if="!aboutOpen && !cmpOpen && !mailOpen && !nationOpen && !ledgerOpen" class="top">
@@ -45,6 +59,10 @@ defineEmits(['toggle-search', 'locate', 'update:keyword', 'search-input', 'pick'
     </div>
     <div class="acts">
       <slot name="fav"></slot>
+      <RecentMenu :items="recents" :cur="curLoc"
+                  @pick="$emit('pick-recent', $event)"
+                  @remove="$emit('remove-recent', $event)"
+                  @clear="$emit('clear-recent')" />
       <button class="icon-btn" :class="{ on: searchOpen }" title="搜索地点" @click="$emit('toggle-search')">
         <span class="ic ic-search"></span>
       </button>

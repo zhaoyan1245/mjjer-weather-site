@@ -24,6 +24,7 @@ const NA = require('./nation');
 const HST = require('./history');
 const GEO = require('./geo');
 const V = require('./visit');
+const RV = require('./recent');
 
 const PORT = parseInt(process.env.PORT || '80', 10);
 const STATIC = process.env.STATIC_DIR || path.join(__dirname, 'public');
@@ -434,6 +435,16 @@ async function handleApi(req, res, q, rawQS) {
     return json(res, await R.hydro(pl.lat, pl.lon, parseInt(pick(q, 'elev') || '0', 10) || 0));
   }
 
+  /* ---- 最近访问（服务端留存，匿名 cookie 识别，跨端同步） ---- */
+  if (has(q, 'recent')) {
+    const rv = RV.identify(req);
+    const ck = rv.fresh ? { 'Set-Cookie': RV.cookieHeader(rv.vid, req) } : {};
+    const act = pick(q, 'recent');
+    if (act === 'clear') return json(res, { code: '200', recent: RV.clear(rv.vid) }, 200, ck);
+    if (act === 'remove') return json(res, { code: '200', recent: RV.remove(rv.vid, pick(q, 'loc')) }, 200, ck);
+    return json(res, { code: '200', recent: RV.list(rv.vid) }, 200, ck);
+  }
+
   /* ---- 今日访客（按 IP 去重，一天一清） ---- */
   if (has(q, 'visit')) {
     const v = V.hit(ip, req.headers['user-agent']);
@@ -685,7 +696,7 @@ async function handleApi(req, res, q, rawQS) {
     lat = C.rd(C.num(g.location[0].lat), 2);
     loc = lon + ',' + lat;
   }
-  const elevQ = parseInt(pick(q, 'elev') || '0', 10) || 0;
+  let elevQ = parseInt(pick(q, 'elev') || '0', 10) || 0;
   const scenicQ = pick(q, 'scenic');
   const isScenic = !!(scenicQ && scenicQ !== '0' && scenicQ !== 'false');
   /* 景区名 → 景区基准海拔。有了它，景区整体页直接用华风点位原值，
@@ -719,12 +730,22 @@ async function handleApi(req, res, q, rawQS) {
       if (nr.length) out = Object.assign({}, resv, { nearby: nr });
     } catch (e) { /* 附近景区算不出来不影响主流程 */ }
   }
+  /* 记录本次访问到服务端历史（匿名 cookie 识别；失败不影响天气出数） */
+  try {
+    const rv = RV.identify(req);
+    const recent = RV.record(rv.vid, {
+      loc, lat, lon, name: pick(q, 'name'),
+      scenic: isScenic, elev: elevQ, hf: hfKey, level: '',
+    }, req.headers['user-agent']);
+    if (recent) out = Object.assign({}, out, { recent });
+    if (rv.fresh) res.setHeader('Set-Cookie', RV.cookieHeader(rv.vid, req));
+  } catch (e) { /* 历史记账失败静默 */ }
   return json(res, out);
 }
 
 const API_KEYS = ['ping', 'hist', 'nation', 'geo', 'location', 'search', 'py', 'landscape', 'sun', 'ipgeo', 'visit', 'scenicai', 'lakeinsight', 'laketemp', 'gate', 'turnstile',
   'hydro', 'precip', 'extra', 'warn', 'warns', 'curve', 'fused', 'compare', 'advice', 'hourly', 'chart',
-  'subscribe', 'confirm', 'unsub', 'cfg', 'ledger', 'label', 'trip', 'nowcast', 'wxf'];
+  'subscribe', 'confirm', 'unsub', 'cfg', 'ledger', 'label', 'trip', 'nowcast', 'wxf', 'recent'];
 
 const server = http.createServer((req, res) => {
   res.req = req;

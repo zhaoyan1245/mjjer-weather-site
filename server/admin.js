@@ -198,8 +198,8 @@ function srcOverview() {
   const st = C.stateRead();
   const t = Math.floor(Date.now() / 1000);
   const srcs = C.srcState ? C.srcState() : {};
-  const names = { qweather: '和风天气', huafeng: '华风爱科', openmeteo: 'Open-Meteo', owm: 'OWM', uapi: 'UAPI（备选）' };
-  const list = Object.keys(Object.assign({ qweather: 1, huafeng: 1, openmeteo: 1, owm: 1, uapi: 1 }, srcs)).map((k) => {
+  const names = { qweather: '和风天气', huafeng: '华风爱科', openmeteo: 'Open-Meteo', owm: 'OWM', nmc: '中央气象台', hko: '香港天文台', uapi: 'UAPI（备选）' };
+  const list = Object.keys(Object.assign({ qweather: 1, huafeng: 1, openmeteo: 1, owm: 1, nmc: 1, hko: 1, uapi: 1 }, srcs)).map((k) => {
     const o = srcs[k] || { fail: 0, cooling: false, left: 0 };
     return {
       name: k,

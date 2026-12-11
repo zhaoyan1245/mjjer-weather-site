@@ -21,6 +21,8 @@ const RULES = [
   { src: 'ipgeo', re: /ip-api\.com|ipinfo\.io|ipwho\.is/i },
   { src: 'osm', re: /nominatim\.openstreetmap\.org|overpass-api/i },
   { src: 'cnweather', re: /weather\.com\.cn|weathercn\.com/i },
+  { src: 'nmc', re: /nmc\.cn/i },
+  { src: 'hko', re: /weather\.gov\.hk/i },
 ];
 
 /* 默认配额：没有官方「查余额」接口的源，只能拿本地调用次数跟这个上限比，标成「估算」 */
@@ -35,6 +37,8 @@ const DEFAULTS = {
   ipgeo: { label: 'IP 定位库', monthly: 0, precise: false, note: 'ip-api/ipinfo/ipwho 免费额度，分散三家用' },
   osm: { label: 'OSM 地理编码', monthly: 0, precise: false, note: '4A 坐标采集用，限速 1 req/s' },
   cnweather: { label: '中国天气网', monthly: 0, precise: false, note: '景区站巡检用，无公开配额' },
+  nmc: { label: '中央气象台', monthly: 0, precise: false, note: '官网公开接口，无公开配额，仅城市级兜底' },
+  hko: { label: '香港天文台', monthly: 0, precise: false, note: 'HKO 开放数据免 key，仅香港地区城市天气独立使用；无气压/风要素' },
 };
 
 const USAGE_FILE = path.join(ROOT, 'usage.json');

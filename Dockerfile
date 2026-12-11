@@ -4,7 +4,8 @@ FROM node:22-alpine
 # 互不污染，也不会因为依赖升级把探测脚本带崩。
 # 依赖里有 pydantic_core/cryptography/rpds-py/cffi，PyPI 上都有 cp314-musllinux wheel，
 # 不需要编译工具链，装完不额外留 gcc/rust。
-RUN apk add --no-cache python3 py3-pip tzdata \
+# curl 留给容器内命令行探测外部天气/接口（node fetch、python urllib 之外的补充手段）。
+RUN apk add --no-cache python3 py3-pip tzdata curl \
  && python3 -m venv /opt/mcp-venv \
  && /opt/mcp-venv/bin/pip install --no-cache-dir weatherwork-consumer-mcp==0.3.4 \
  && pip3 install --no-cache-dir --break-system-packages pypinyin \

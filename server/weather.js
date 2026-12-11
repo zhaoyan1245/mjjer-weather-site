@@ -319,6 +319,30 @@ async function bundle(pl) {
   let bd = null, source = '';
   const preferHf = !!pl.hf;
 
+  /* 香港专属源：HKO 开放数据只覆盖香港及邻近海域。命中香港的城市点位独立走它，
+     不参与内地兜底链、不做山上锚点订正；HKO 失败再往下走现有链路。
+     HKO 实况不返回风 / 气压 / 能见度 / 云量，这些缺额用 Open-Meteo 格点值补齐，
+     温度、湿度、现象文案仍以香港天文台为准，不被 OM 覆盖。 */
+  if (!bd && !pl.scenic && P.hkoIsHk(lat, lon, pl.name)) {
+    const n = await P.hkoNow().catch(() => null);
+    if (n) {
+      C.srcResult('hko', true);
+      const om = await P.omNow(lat, lon).catch(() => null);
+      if (om) {
+        const empty = (v) => v == null || v === '';
+        for (const k of ['windDir', 'windScale', 'windSpeed', 'pressure', 'vis', 'cloud', 'precip']) {
+          if (empty(n[k]) && !empty(om[k])) n[k] = om[k];
+        }
+        /* OM 给的是海平面气压，补上口径说明，别让前端当本站气压 */
+        if (n.pressure != null && om.pressure != null && !n.note) n.note = om.note || '海平面气压';
+      }
+      let dy = [];
+      try { dy = (await P.hkoDaily().catch(() => null)) || []; } catch (e) { dy = []; }
+      bd = { now: n, daily: dy };
+      source = 'hko';
+    } else C.srcResult('hko', false);
+  }
+
   if (preferHf && C.srcOk('huafeng') && C.quotaOk()) {
     const geo = await P.hfKeyFor(pl);
     if (geo) {
@@ -377,6 +401,21 @@ async function bundle(pl) {
     } else C.srcResult('owm', false);
   }
 
+  /* 第五层：中央气象台官网公开接口（城市级实况 + 7 天预报，免费无 key）。
+     非官方开放接口，只给城市天气兜底；景区页不走这层——它是城市站口径，
+     不能参与山上点位锚点订正。 */
+  if (!bd && !pl.scenic && C.srcOk('nmc')) {
+    const nm = (pl.name || '').trim();
+    const n = nm ? await P.nmcNow(nm) : null;
+    if (n) {
+      C.srcResult('nmc', true);
+      let dy = [];
+      try { dy = (nm && await P.nmcDaily(nm)) || []; } catch (e) { dy = []; }
+      bd = { now: n, daily: dy };
+      source = 'nmc';
+    } else C.srcResult('nmc', false);
+  }
+
   /* 最后一层兜底：UAPI 城市实况（只有温度/天气/风/湿度）。
      它其实还有 forecast 接口，能出逐日，就别只回空数组了。 */
   if (!bd && C.srcOk('uapi')) {
@@ -426,12 +465,12 @@ async function bundle(pl) {
     } catch (e) { /* 订正失败退回原值，不让接口整体挂掉 */ }
   }
 
-  const preferred = preferHf ? 'huafeng' : 'qweather';
+  const preferred = source === 'hko' ? 'hko' : (preferHf ? 'huafeng' : 'qweather');
   const res = {
     code: '200', city: cityName, source,
     preferred,
     fallback: source !== preferred,
-    degraded: source !== 'qweather',
+    degraded: source !== 'qweather' && source !== 'hko',
     scenicFallback: preferHf && source !== 'huafeng',
     stale: false, cached: false,
     now: bd.now,
@@ -439,7 +478,7 @@ async function bundle(pl) {
     /* 非主力源要在前端挂一条说明：
        uapi      = 中国气象局公共数据兜底，气压/云量缺
        openmeteo = 和风、华风额度打完后由模式数据顶上，能出实况与逐日 */
-    partial: source === 'uapi' ? 'uapi' : (source === 'openmeteo' ? 'openmeteo' : (source === 'owm' ? 'owm' : '')),
+    partial: source === 'uapi' ? 'uapi' : (source === 'openmeteo' ? 'openmeteo' : (source === 'owm' ? 'owm' : (source === 'nmc' ? 'nmc' : ''))),
   };
   C.cacheWrite(ck, res, source === 'huafeng' ? CFG.huafeng.ttl_now : CFG.qweather.ttl_now);
   return res;
@@ -528,6 +567,11 @@ async function extra(pl) {
       pubTime: n.pubTime ? String(n.pubTime).substr(11, 5) : '',
     };
     out.src.air = '中国环境监测总站';
+  }
+  /* 和风空气站没覆盖的地方（如香港），用 Open-Meteo 空气格点补 AQI 与颗粒物 */
+  if (!out.air) {
+    const omA = await P.omAir(pl.lat, pl.lon).catch(() => null);
+    if (omA) { out.air = omA; out.src.air = 'Open-Meteo 空气质量'; }
   }
 
   const ix = await C.httpJson(`https://${CFG.qweather.api}/v7/indices/1d?location=${loc}&lang=zh&type=0&key=${CFG.qweather.key}`, 3200);

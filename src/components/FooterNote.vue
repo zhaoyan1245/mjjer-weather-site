@@ -18,11 +18,9 @@ const props = defineProps({
 const ICP_URL = 'https://beian.miit.gov.cn/'
 const REPO_URL = 'https://github.com/zhaoyan1245/mjjer-weather-site'
 
-const note = computed(() => {
-  if (props.stale) return '数据源：' + props.srcLabel + ' · 连接异常，显示缓存'
-  if (props.scenicFallback) return '数据源：' + props.srcLabel + '（区县站） · 景点级实况暂不可用'
-  if (props.degraded) return '数据源：' + props.srcLabel + '（备用源）'
-  const base = '数据来源：' + (props.srcLabel || '和风天气') + ' · 华风爱科 · Open-Meteo · OpenWeatherMap · UApiPro'
+/* 站点接入的全部数据源清单，固定展示，不随当前命中源变化 */
+const baseList = computed(() => {
+  const base = '数据来源：' + (props.srcLabel || '和风天气') + ' · 华风爱科 · Open-Meteo · OpenWeatherMap · 中央气象台 · 香港天文台 · UApiPro'
   /* 湖泊多两个源：湖面水温来自本地账本，卫星夜间地表温度（Earthdata）用于校准。
      Earthdata 现在只完成凭证与续期，还没跑校准任务，所以措辞是「校准」不是「实况」。 */
   return props.lake ? base + ' · 本地湖温账本 · NASA Earthdata（湖温校准）' : base
@@ -34,7 +32,7 @@ const note = computed(() => {
   <p v-if="visit && visit.today" class="foot fvisit">
     <i class="fdot"></i>今日已有 <b>{{ visit.today }}</b> 位用户访问本应用，你是第 <b>{{ visit.you }}</b> 位
   </p>
-  <p class="foot">{{ note }}</p>
+  <p class="foot">{{ baseList }}</p>
   <p class="foot foot2">AI 融合：豆包大模型 · 出行建议同源生成</p>
   <p class="foot foot2">地图：{{ mapProvider }} · RainViewer 雷达 · 逐 10 分钟刷新</p>
   <p class="foot foot2">本站源码（Vue 3 + Node 22）由豆包大模型生成</p>

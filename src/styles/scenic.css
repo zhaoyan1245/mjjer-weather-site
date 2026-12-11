@@ -82,8 +82,17 @@
 .sc-pair-hi{color:#fff;font-weight:600;font-variant-numeric:tabular-nums}
 .sc-pair-note{margin-left:auto;font-size:9.5px;opacity:.5;white-space:nowrap}
 
-.sc-spots{display:flex;gap:6px;overflow-x:auto;margin:9px 0 2px;padding-bottom:2px;scrollbar-width:none}
+.sc-spots{display:flex;gap:6px;overflow-x:auto;margin:9px 0 2px;padding-bottom:2px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .sc-spots::-webkit-scrollbar{display:none}
+/* 桌面端：默认整条藏起，鼠标滑到这一排才露出细条；触屏保持隐藏、靠手势横滑 */
+@media (hover:hover) and (pointer:fine){
+  .sc-spots:hover{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.26) transparent}
+  .sc-spots:hover::-webkit-scrollbar{display:block;height:5px;width:5px}
+  .sc-spots:hover::-webkit-scrollbar-track{background:transparent}
+  .sc-spots:hover::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
+  .sc-spots:hover::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.36)}
+}
 .sc-spot{flex:0 0 auto;font:inherit;font-size:11px;line-height:1;padding:6px 10px;border-radius:999px;cursor:pointer;
   border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.07);color:#fff;opacity:.82;transition:.18s;white-space:nowrap}
 .sc-spot i{font-style:normal;font-size:9px;opacity:.5;margin-left:4px;font-variant-numeric:tabular-nums}

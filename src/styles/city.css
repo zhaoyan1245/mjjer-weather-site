@@ -229,10 +229,16 @@ input,button,textarea,select{font-family:inherit;font-size:16px}   /* ≥16px，
   border:1px solid rgba(255,255,255,.26);transition:.18s;line-height:1}
 .back-btn:hover{background:rgba(255,255,255,.24)}
 .back-btn .ic{width:15px;height:15px}
-.crumb{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:-4px 0 10px;font-size:11px;opacity:.66}
-.crumb .c{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crumb{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:-4px 0 10px;font-size:11px}
+.crumb .c{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.82}
 .crumb .c.last{opacity:1;font-weight:600;max-width:60%}
 .crumb .sep{opacity:.5}
+.crumb-src{margin-left:auto;font-size:11.5px;opacity:.85;white-space:nowrap}
+.crumb-src .cs-name{font-size:12.5px;font-weight:600;color:#8fd3ff;white-space:nowrap}
+@media(max-width:600px){
+  .crumb-src{font-size:11px}
+  .crumb-src .cs-name{font-size:12px}
+}
 
 /* ================= 大屏放大（桌面 / iPad 横屏） ================= */
 @media(min-width:768px){

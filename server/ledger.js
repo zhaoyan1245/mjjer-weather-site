@@ -1,5 +1,5 @@
 'use strict';
-/* 预报准确率账本：每天把各家（和风 / UApiPro / Open-Meteo）对当天的日高低温存一份，
+/* 预报准确率账本：每天把各家（和风 / UApiPro / Open-Meteo / 中央气象台）对当天的日高低温存一份，
    第二天用 Open-Meteo 的再分析实况对账，滚动累计 MAE。
    零依赖，数据落 /data/ledger.json。 */
 
@@ -33,9 +33,10 @@ const PLACES = [
 ];
 
 /* 华风免费档没有逐日接口（5day 返回 403），只在实况与景点点位里用，不上账。
-   UApiPro 有日级预报但没有景区点位——只有城市能查，山头那一列会一直是空的，
+   UApiPro 有日级预报但没有景区点位——只有城市能查，山头那一列会一直是空的；
+   中央气象台 NMC 同样只解析城市站点、无景区点位。
    所以山顶点位只跟和风 / Open-Meteo 记，避免拿市区预报去评山上的准确率。 */
-const SRCS = ['qw', 'om', 'uapi'];
+const SRCS = ['qw', 'om', 'uapi', 'nmc'];
 
 function load() {
   try {
@@ -130,6 +131,15 @@ async function collect(place, today) {
       const ua = await P.uapiDaily('', place.ua);
       const v = pickDay(ua, today);
       if (v) row.uapi = v;
+    } catch (e) {}
+  }
+
+  /* 中央气象台 NMC：按城市名解析站点，只有城市、无景区点位，山头跳过 */
+  if (!place.scenic) {
+    try {
+      const nm = await P.nmcDaily(place.key);
+      const v = pickDay(nm, today);
+      if (v) row.nmc = v;
     } catch (e) {}
   }
 

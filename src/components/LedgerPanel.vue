@@ -10,7 +10,7 @@ const led = ref(null)
 const ledErr = ref('')
 const loading = ref(false)
 
-const SRC_NAME = { qw: '和风', om: 'Open-Meteo', hf: '华风', uapi: 'UApiPro' }
+const SRC_NAME = { qw: '和风', om: 'Open-Meteo', hf: '华风', uapi: 'UApiPro', nmc: '中央气象台' }
 
 async function load() {
   loading.value = true
@@ -83,7 +83,7 @@ const meanAcc = computed(() => {
 /* ---------------- 近 90 天走势 ----------------
    后端每天为每个源存一行 [命中天数, 结算天数]，这里只换算成百分比画线。
    某天没有数据就留 null，让线断开——不拿 0% 去糊一段假的急跌。 */
-const SRC_COLOR = { qw: '#6ee7a8', om: '#7fb8ff', uapi: '#ffd166' }
+const SRC_COLOR = { qw: '#6ee7a8', om: '#7fb8ff', uapi: '#ffd166', nmc: '#f97362' }
 
 const trendRows = computed(() => {
   const t = (led.value && led.value.trend) || []

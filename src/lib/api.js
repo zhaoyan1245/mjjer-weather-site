@@ -193,6 +193,18 @@ export const getWarn = (loc, signal) => getJSON('?' + locQS(loc) + '&warn=1', si
 /* 今日访客：不要缓存，每次刷新都算真实一跳 */
 export const getVisit = () => getJSON('?visit=1', null, 0)
 
+/* 最近访问：服务端留存（匿名 cookie 识别）。不走 getJSON 缓存，避免旧列表顶掉新记录 */
+async function recentCall(action, loc) {
+  const qs = '?recent=' + encodeURIComponent(action) + (loc ? '&loc=' + encodeURIComponent(loc) : '')
+  const res = await fetch(ENDPOINT + qs, { cache: 'no-store' })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  const data = await res.json()
+  return (data && data.recent) || []
+}
+export const getRecent = () => recentCall('list')
+export const removeRecentRemote = (loc) => recentCall('remove', loc)
+export const clearRecentRemote = () => recentCall('clear')
+
 export const getIpGeo = (signal, hd) => getJSON('?ipgeo=1' + (hd ? '&hd=1' : ''), signal, hd ? 0 : 6 * 3600000)
 
 /* 坐标 → 「芜湖 · 无为」这样的区县名，用于收藏与列表补名 */
