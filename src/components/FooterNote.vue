@@ -12,7 +12,9 @@ const props = defineProps({
   mapProvider: { type: String, default: 'Mapbox' },
   visit: { type: Object, default: null },
   /* 备案号由部署者填，留空就整段不渲染——源码公开时不带任何站点专属信息 */
-  icp: { type: String, default: '' }
+  icp: { type: String, default: '' },
+  /* 当前地点是否在香港：香港天文台只发本港天气，内地页面不能把列进来源 */
+  hk: { type: Boolean, default: false }
 })
 
 const ICP_URL = 'https://beian.miit.gov.cn/'
@@ -20,7 +22,11 @@ const REPO_URL = 'https://github.com/zhaoyan1245/mjjer-weather-site'
 
 /* 站点接入的全部数据源清单，固定展示，不随当前命中源变化 */
 const baseList = computed(() => {
-  const base = '数据来源：' + (props.srcLabel || '和风天气') + ' · 华风爱科 · 彩云天气 · Open-Meteo · OpenWeatherMap · 中央气象台 · 香港天文台 · UApiPro'
+  const parts = [props.srcLabel || '和风天气', '华风爱科', '彩云天气', 'Open-Meteo', 'OpenWeatherMap', '中央气象台']
+  /* 香港天文台只在看香港本地时才有意义，行内插在中央气象台之后 */
+  if (props.hk) parts.push('香港天文台')
+  parts.push('UApiPro')
+  const base = '数据来源：' + parts.join(' · ')
   /* 湖泊多两个源：湖面水温来自本地账本，卫星夜间地表温度（Earthdata）用于校准。
      Earthdata 现在只完成凭证与续期，还没跑校准任务，所以措辞是「校准」不是「实况」。 */
   return props.lake ? base + ' · 本地湖温账本 · NASA Earthdata（湖温校准）' : base

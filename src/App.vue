@@ -162,6 +162,13 @@ const locTrying = ref(false)
 const locTip = ref('正在定位并获取天气…')
 const placeLat = ref(null)
 const placeLon = ref(null)   // { loc, lat, lon, hf?, name?, scenic? }
+/* 当前地点是否在香港境内（含九龙、新界、离岛）。
+   香港天文台只发本港天气，内地任何城市和山都不能把它算进数据来源，
+   所以页脚那行「数据来源」按这个开关决定要不要列出它。 */
+const isHK = computed(() => {
+  const la = placeLat.value, lo = placeLon.value
+  return la != null && lo != null && la > 22.1 && la < 22.6 && lo > 113.8 && lo < 114.5
+})
 let debounceTimer = null
 let searchSeq = 0
 let adviceSeq = 0, fuseSeq = 0, gridSeq = 0, precipSeq = 0
@@ -1584,7 +1591,7 @@ onUnmounted(() => {
         </div>
 
         </template>
-        <FooterNote :err="err" :src-label="srcLabel" :degraded="degraded" :stale="stale" :scenic-fallback="scenicFallback" :lake="isLakeScenic" :map-provider="mapProvider" :visit="visit" :icp="siteIcp" />
+        <FooterNote :err="err" :src-label="srcLabel" :degraded="degraded" :stale="stale" :scenic-fallback="scenicFallback" :lake="isLakeScenic" :map-provider="mapProvider" :visit="visit" :icp="siteIcp" :hk="isHK" />
       </template>
     </main>
 
