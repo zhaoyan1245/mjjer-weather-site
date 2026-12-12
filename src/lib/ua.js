@@ -96,8 +96,15 @@ export function detect(input) {
       && !IOS_OK.test(ua)
   }
 
+  const isIosFinal = ios || ipadOS
+  /* 桌面端：安装引导要讲「程序坞 / 安装图标」，不能套安卓那套菜单路径。
+     iPadOS 的 UA 也是 Macintosh，所以必须先排除 iOS。 */
+  const mac = !isIosFinal && /Macintosh|Mac OS X/i.test(ua)
+  const win = !isIosFinal && /Windows/i.test(ua)
+  const desktop = !isIosFinal && !android
+
   return {
-    ua, ios: ios || ipadOS, android, harmony, wechat, key, name,
+    ua, ios: isIosFinal, android, harmony, wechat, key, name, mac, win, desktop,
     bad: isBad && !wechat,
     iosWarn,
   }

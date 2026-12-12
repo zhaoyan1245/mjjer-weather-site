@@ -5,6 +5,8 @@
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import 'leaflet/dist/leaflet.css'
 import '../assets/nation-map.css'
+import { mbToken, tdTk, ensureCfg } from '../lib/mbkey.js'
+import { tdHit, tdUsable, tdTrip } from '../lib/tdhit.js'
 import BORDER from '../assets/china-border.json'
 
 const props = defineProps({ home: { type: Object, default: null } })
@@ -232,11 +234,95 @@ function paint() {
 }
 
 /* ---------- 地图 ---------- */
+/* 天地图 WMTS（球面墨卡托）：国内底图优先用它，官方线路免费、WGS84 与格点同系 */
+const tdTile = (layer) => 'https://t{s}.tianditu.gov.cn/' + layer + '_w/wmts?SERVICE=WMTS&REQUEST=GetTile'
+  + '&VERSION=1.0.0&LAYER=' + layer + '&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles'
+  + '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=' + tdTk.value
+
+/* 底图三档：天地图 → 高德 → Mapbox。
+   高德那套是无 key 的裸瓦片直连，地址哪天被收掉就是满屏空白，所以它下面还得垫一层 Mapbox；
+   Mapbox 走境外线路、国内时快时慢，只当最后的兜底，不反过来当主力。
+   全国图是整页组件，切错了就是满屏灰，所以换底图必须原地换，不能重建地图 */
+let baseLayers = []
+let baseFails = 0
+let curBase = ''
+let amapOff = false
+
+const MB_TILE = (tk) => 'https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/256/{z}/{x}/{y}@2x?access_token=' + tk
+
+function clearBase() {
+  baseLayers.forEach((l) => map.removeLayer(l))
+  baseLayers = []
+}
+
+/* 不传 mode 就按当前的存活情况挑一档：天地图还能记额度就首选，其次高德，最后 Mapbox */
+function mountBase(mode) {
+  if (!L || !map) return
+  clearBase()
+  baseFails = 0
+  let pick = mode
+  if (!pick) {
+    if (tdUsable.value) pick = 'tianditu'
+    else if (!amapOff) pick = 'amap'
+    else if (mbToken.value) pick = 'mapbox'
+    else pick = 'tianditu'
+  }
+
+  if (pick === 'tianditu') {
+    /* 两层：矢量底图 + 中文注记。注记必须单独一层，暗色滤镜才不会把地名一起反掉 */
+    const vec = L.tileLayer(tdTile('vec'), {
+      subdomains: '01234567', maxZoom: 18, zIndex: 1, className: 'nation-td-vec',
+      attribution: '底图 © 天地图 · 格点 © Open-Meteo',
+    })
+    const cva = L.tileLayer(tdTile('cva'), {
+      subdomains: '01234567', maxZoom: 18, zIndex: 2, className: 'nation-td-cva',
+    })
+    vec.on('tileload', (e) => { baseFails = 0; tdHit(e && e.tile ? e.tile.src : '') })
+    vec.on('tileerror', onBaseErr)
+    cva.on('tileload', (e) => { baseFails = 0; tdHit(e && e.tile ? e.tile.src : '') })
+    cva.on('tileerror', onBaseErr)
+    vec.addTo(map)
+    cva.addTo(map)
+    baseLayers = [vec, cva]
+  } else if (pick === 'amap') {
+    const am = L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+      subdomains: '1234', maxZoom: 9,
+      attribution: '底图 © 高德 · 格点 © Open-Meteo',
+    })
+    am.on('tileload', () => { baseFails = 0 })
+    am.on('tileerror', onBaseErr)
+    baseLayers = [am.addTo(map)]
+  } else {
+    /* Mapbox 的 dark-v11 本来就是暗色，不能再吃 .leaflet-tile 那条反色，否则整屏发白 */
+    const mb = L.tileLayer(MB_TILE(mbToken.value), {
+      maxZoom: 9, tileSize: 512, zoomOffset: -1, className: 'nation-mb',
+      attribution: '底图 © Mapbox © OpenStreetMap · 格点 © Open-Meteo',
+    })
+    mb.on('tileload', () => { baseFails = 0 })
+    mb.on('tileerror', onBaseErr)
+    baseLayers = [mb.addTo(map)]
+  }
+  curBase = pick
+}
+
+/* 连着 6 片拉不动就往下退一档；成功一片就清零，偶发丢片不误伤。
+   退到 Mapbox 还不行就停在原地，不再来回切 */
+function onBaseErr() {
+  baseFails++
+  if (baseFails < 6) return
+  baseFails = 0
+  if (curBase === 'tianditu') tdTrip()
+  else if (curBase === 'amap') amapOff = true
+  else return
+  mountBase()
+}
+
 async function initMap() {
   const mod = await import('leaflet')
   L = mod.default || mod
   await nextTick()
   if (!mapEl.value) return
+  await ensureCfg()
 
   map = L.map(mapEl.value, {
     zoomControl: true,
@@ -251,11 +337,7 @@ async function initMap() {
     maxBoundsViscosity: 0.9,
   }).setView([35.2, 104], 4)
 
-  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
-    subdomains: '1234',
-    maxZoom: 9,
-    attribution: '底图 © 高德 · 格点 © Open-Meteo',
-  }).addTo(map)
+  mountBase()
 
   cityLayer = L.layerGroup().addTo(map)
   CITIES.forEach(([name, lat, lon, dir]) => {

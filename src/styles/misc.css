@@ -61,10 +61,17 @@
   border:1px solid rgba(255,209,102,.28);font-size:13px;line-height:1.85}
 .about-quota b{color:#ffd166;font-weight:600}
 
+/* 天气内容常驻层的包裹：display:contents 让子元素直接参与 .card 的布局，
+   v-show 隐藏时行内 display:none 会盖过它，显示时回到 contents，布局零变化 */
+.cw{display:contents}
+
 /* ================= 过渡动效：让切换像 App 而不是换页 ================= */
 /* 内容整体：旧屏先微微上移淡出，新屏从下方 10px 淡入 */
 /* 内容不重挂，只在新数据落地时轻轻上浮一下 */
 .pane.flash { animation: paneIn .34s cubic-bezier(.22,.61,.36,1) both; }
+/* 面板（关于/看板/对比/提醒/全国）是页内另一页，只能重建；
+   给它们补一次淡入，让「突然空白再填满」变成「浮上来」 */
+.about, .lg, .nation-page { animation: paneIn .26s cubic-bezier(.22,.61,.36,1) both; }
 @keyframes paneIn { from { opacity: .55; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* 换城市时旧数据先“退半步”，让点击有即时反馈 */
@@ -102,7 +109,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ttl-enter-active, .ttl-leave-active, .drop-enter-active, .drop-leave-active,
   .res-leave-active, .res-move { transition-duration: .01ms !important; }
-  .pane.flash, .results .res { animation: none !important; }
+  .pane.flash, .about, .lg, .nation-page, .results .res { animation: none !important; }
 }
 
 /* ================= 降水 / 降雪 / 要素曲线 ================= */

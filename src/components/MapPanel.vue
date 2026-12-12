@@ -3,9 +3,10 @@
    雷达走 RainViewer 逐帧回波，能播放、能拖时间轴；
    气温 / 降水 / 风速 用站内已有的全国格点（2.5° 网格，Open-Meteo 抓取、后端缓存 4 小时），
    前端做双线性插值画成色斑，不再额外依赖任何瓦片服务。 */
-import { ref, reactive, computed, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import 'leaflet/dist/leaflet.css'
-import { mbToken, ensureCfg } from '../lib/mbkey.js'
+import { mbToken, tdTk, ensureCfg } from '../lib/mbkey.js'
+import { tdHit, tdUsable, tdTrip } from '../lib/tdhit.js'
 import BORDER from '../assets/china-border.json'
 
 const emit = defineEmits(['provider'])
@@ -19,18 +20,66 @@ const props = defineProps({
 /* Mapbox 公钥由后端下发（见 lib/mbkey.js），未配置时只用高德底图 */
 const mbUrl = (tk) => 'https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/256/{z}/{x}/{y}@2x?access_token=' + tk
 
-/* 底图：gcj=true 表示国测局坐标（需要 WGS→GCJ 纠偏），mapbox 是 WGS84，与图层同系 */
+/* 天地图 WMTS 瓦片：球面墨卡托（_w 后缀）+ w 矩阵集，子域 t0~t7 */
+const tdTile = (layer) => 'https://t{s}.tianditu.gov.cn/' + layer + '_w/wmts?SERVICE=WMTS&REQUEST=GetTile'
+  + '&VERSION=1.0.0&LAYER=' + layer + '&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles'
+  + '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=' + tdTk.value
+
+/* 底图：gcj=true 表示国测局坐标（需要 WGS→GCJ 纠偏）；天地图和 Mapbox 是 WGS84，与站内格点同系。
+   tiles() 返回这张底图要叠的瓦片层 —— 天地图是「矢量底图 + 中文注记」两层，少一层就没有地名；
+   has() 决定这个底图当前能不能用（key 没下发就隐藏，而不是给个白块） */
 const PROVIDERS = {
+  tianditu: {
+    name: '天地图',
+    tiles: () => [
+      { url: tdTile('vec'), cls: 'basemap td-vec', z: 1 },
+      { url: tdTile('cva'), cls: 'basemap td-cva', z: 2 }
+    ],
+    subdomains: '01234567', maxZoom: 18, gcj: false, has: () => !!tdTk.value
+  },
   amap: {
     name: '高德',
-    url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
-    subdomains: '1234', maxZoom: 13, gcj: true
+    tiles: () => [{
+      url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+      cls: 'basemap', z: 1
+    }],
+    subdomains: '1234', maxZoom: 13, gcj: true, has: () => usable('amap')
   },
   mapbox: {
     name: 'Mapbox',
-    url: '',      // 运行时按下发 token 拼接
-    subdomains: '', maxZoom: 13, gcj: false, tileSize: 512, zoomOffset: -1
+    tiles: () => [{ url: mbUrl(mbToken.value), cls: 'basemap', z: 1 }],  // 运行时按下发 token 拼接
+    subdomains: '', maxZoom: 13, gcj: false, tileSize: 512, zoomOffset: -1, has: () => !!mbToken.value
   }
+}
+
+/* 境内走天地图：官方线路、免费、WGS84 不用纠偏；境外天地图只有很粗的全球境界，还是交给 Mapbox。
+   配额逼近上限或当天已判用尽（tdBlocked）就退回高德，别为了一张底图把额度打到 429 */
+const isCn = (lat, lon) => lat >= 3 && lat <= 54 && lon >= 73 && lon <= 136
+
+/* 底图优先级：天地图 → 高德 → Mapbox，一档塌了往下走一格。
+   高德是无 key 的裸瓦片直连，地址哪天被收掉就是满屏空白，所以它下面还要垫一层 Mapbox；
+   但 Mapbox 走境外线路、国内时快时慢，只当最后的兜底，不倒过来当主力。
+   amapOff 只锁本次会话：地址真挂了一整天也好不了，刷新重试一次没成本 */
+const BASE_ORDER = ['tianditu', 'amap', 'mapbox']
+const amapOff = ref(false)
+
+function usable(k) {
+  if (k === 'tianditu') return !!tdTk.value && tdUsable.value
+  if (k === 'amap') return !amapOff.value
+  if (k === 'mapbox') return !!mbToken.value
+  return false
+}
+
+/* 当前这档往下的第一个可用底图；走到底返回空串（原地不动，别来回切着重载瓦片） */
+function nextFallback() {
+  const i = BASE_ORDER.indexOf(provider.value)
+  for (let k = i + 1; k < BASE_ORDER.length; k++) if (usable(BASE_ORDER[k])) return BASE_ORDER[k]
+  return ''
+}
+
+function pickProvider(lat, lon) {
+  const chain = isCn(lat, lon) ? ['tianditu', 'amap', 'mapbox'] : ['mapbox', 'tianditu', 'amap']
+  return chain.find(usable) || chain[0]
 }
 
 /* 四个图层：雷达走帧序列，其余走格点色斑 */
@@ -89,6 +138,17 @@ function loadWheelPref() {
 }
 loadWheelPref()
 
+/* 地图还没展开也得把页脚那行的底图名算准：一进页面就该是「地图：天地图」，
+   而不是默认写死 Mapbox、等用户展开地图才纠正 */
+onMounted(async () => {
+  await ensureCfg()
+  if (open.value) return
+  const la = Number(props.lat), lo = Number(props.lon)
+  const p = (isFinite(la) && isFinite(lo)) ? pickProvider(la, lo) : (usable('tianditu') ? 'tianditu' : 'amap')
+  provider.value = p
+  emit('provider', PROVIDERS[p].name)
+})
+
 function applyWheel() {
   if (!map) return
   if (wheelOn.value) map.scrollWheelZoom.enable()
@@ -137,17 +197,93 @@ function toView(lat, lon) {
   return PROVIDERS[provider.value].gcj ? wgs2gcj(lat, lon) : [lat, lon]
 }
 
+/* 底图拉不动时的逐级退让：天地图 → 高德 → Mapbox。
+   每一档都是「连着 6 片失败」才降，成功一片就清零，偶发丢片不会误伤；
+   降到最后一档还拉不动就停在原地，别来回切着把瓦片重载个没完 */
+let lastFallback = 0
+let amapFails = 0
+
+function jumpBase() {
+  if (Date.now() - lastFallback < 10000) return
+  const next = nextFallback()
+  if (!next) return
+  lastFallback = Date.now()
+  switchProvider(next, true)
+}
+
+/* Mapbox 走境外线路，丢几片是常态，所以这一档的判定要比前两档宽松：
+   连 12 片拉不动才认（天地图和高德是 6 片），两次切换至少隔 30 秒，
+   中途成功一片就清零。前两档是"没得用才降"，这一档是"别因为手抖就放弃" */
+let mbFails = 0
+function onTileErr() {
+  mbFails++
+  if (mbFails < 12) return
+  if (Date.now() - lastFallback < 30000) return
+  mbFails = 0
+  const back = usable('tianditu') ? 'tianditu' : (usable('amap') ? 'amap' : '')
+  if (!back) return
+  lastFallback = Date.now()
+  switchProvider(back, true)
+}
+
+/* 天地图的失败单独计：成功一片就清零，所以偶发丢片不会触发；
+   连着 6 片失败基本就是配额打到 429 或线路出了问题，直接往下退 */
+let tdFails = 0
+function onTdErr() {
+  tdFails++
+  if (tdFails < 6) return
+  tdFails = 0
+  tdTrip()                  // 本页不再试天地图，切换按钮里也会把它摘掉
+  jumpBase()
+}
+
+/* 高德那套裸瓦片没有 key、没有 SLA，被收掉就是 403 或空白图。
+   连 6 片拉不动就当它这天废了，本页改走 Mapbox，切换按钮里也不再出现 */
+function onAmapErr() {
+  amapFails++
+  if (amapFails < 6) return
+  amapFails = 0
+  amapOff.value = true
+  jumpBase()
+}
+
 function buildBase() {
   const p = PROVIDERS[provider.value]
-  const opts = { subdomains: p.subdomains, maxZoom: p.maxZoom, className: 'basemap' }
+  const opts = { subdomains: p.subdomains, maxZoom: p.maxZoom }
   if (p.tileSize) { opts.tileSize = p.tileSize; opts.zoomOffset = p.zoomOffset }
-  base = L.tileLayer(p.url || mbUrl(mbToken.value), opts)
-  base.on('tileerror', () => {
-    // Mapbox 在国内网络偶发拉不动时，自动退回高德，不留白屏
-    if (provider.value === 'mapbox') switchProvider('amap', true)
-  })
+  /* layerGroup 兜住多层：天地图是底图 + 注记两层，切换时整组摘掉 */
+  base = L.layerGroup()
+  const td = provider.value === 'tianditu'
+  for (const t of p.tiles()) {
+    const tl = L.tileLayer(t.url, { ...opts, className: t.cls, zIndex: t.z })
+    if (td) {
+      /* 每片成功都记一笔用量（含注记层，两层的请求都要算进配额）；同一片当天只记一次 */
+      tl.on('tileload', (e) => { tdFails = 0; tdHit(e && e.tile ? e.tile.src : '') })
+      tl.on('tileerror', onTdErr)
+    } else if (provider.value === 'amap') {
+      /* 高德裸瓦片也会整片整片地挂，成功一片就清零，连着挂才认 */
+      tl.on('tileload', () => { amapFails = 0 })
+      tl.on('tileerror', onAmapErr)
+    } else {
+      /* Mapbox：成功一片就清零，连着丢才往下退 */
+      tl.on('tileload', () => { mbFails = 0 })
+      tl.on('tileerror', onTileErr)
+    }
+    tl.addTo(base)
+  }
   base.addTo(map)
+  /* 页脚那行「地图：xxx」就靠这个跟着走，降级换了底图文案必须同步，不然写的还是天地图 */
   emit('provider', p.name)
+}
+
+/* 能用的底图（key 没下发、当天配额已满、或者这一档已经判死的不进列表），
+   决定切换按钮要不要出现、按什么顺序轮。顺序就是降级链：天地图 → 高德 → Mapbox */
+const baseChoices = computed(() => BASE_ORDER.filter(usable))
+function cycleBase() {
+  const list = baseChoices.value
+  if (list.length < 2) return
+  const i = list.indexOf(provider.value)
+  switchProvider(list[(i + 1) % list.length])
 }
 
 async function ensureMap() {
@@ -158,9 +294,9 @@ async function ensureMap() {
     L = mod.default || mod
     const la = Number(props.lat), lo = Number(props.lon)
     if (!isFinite(la) || !isFinite(lo)) throw new Error('no coords')
-    // 有 Mapbox token 时默认用它（暗色、与图层同坐标系）；没有就退高德
+    // 国内地点默认天地图；境外才用 Mapbox（见 pickProvider）
     await ensureCfg()
-    provider.value = mbToken.value ? 'mapbox' : 'amap'
+    provider.value = pickProvider(la, lo)
     const [vla, vlo] = toView(la, lo)
     map = L.map(el.value, { zoomControl: false, attributionControl: false, scrollWheelZoom: false,
       wheelPxPerZoomLevel: 150, wheelDebounceTime: 40,
@@ -199,7 +335,9 @@ async function ensureMap() {
 
 function switchProvider(next, silent) {
   if (!map || provider.value === next) return
-  if (next === 'mapbox' && !mbToken.value) return    // 没配 token 就不切
+  if (!PROVIDERS[next]) return
+  /* 按降级链的统一口径判断：天地图还要看今日配额，高德看这一档是否已判死，Mapbox 看有没有 token */
+  if (!usable(next)) return
   if (base) { map.removeLayer(base); base = null }
   provider.value = next
   buildBase()
@@ -604,7 +742,7 @@ function timeLabel(t) {
     <div class="shead">
       <span class="stitle">天气地图</span>
       <div class="mright">
-        <button v-if="open && mbToken" class="gtab" @click="switchProvider(provider === 'amap' ? 'mapbox' : 'amap')">
+        <button v-if="open && baseChoices.length > 1" class="gtab" @click="cycleBase">
           底图 {{ PROVIDERS[provider].name }}
         </button>
         <button class="gtab" :class="{ on: open }" @click="expand">{{ open ? '收起' : '展开' }}</button>

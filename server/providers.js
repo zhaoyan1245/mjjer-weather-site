@@ -3,6 +3,7 @@
 
 const crypto = require('crypto');
 const C = require('./core');
+const U = require('./usage');
 const { CFG, md5, rd, num, int, ymd } = C;
 
 /* ===================== 和风 ===================== */
@@ -465,7 +466,13 @@ async function arkChat(sys, usr, maxTokens = 700, temp = 0.3, jsonMode = false) 
     const j = await r.json();
     const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
     if (typeof txt !== 'string') return null;
-    return { text: txt, tokens: (j.usage && int(j.usage.total_tokens)) || 0 };
+    /* 记账：输入/输出分开累计，后台按两档单价折钱（见 usage.js 的 ARK_PRICE）。
+       这里吞掉异常——记账失败不能影响文案返回。 */
+    const us = (j && j.usage) || {};
+    const pin = int(us.prompt_tokens) || 0;
+    const pout = int(us.completion_tokens) || 0;
+    try { U.arkBump(pin, pout); } catch (e) { /* 忽略 */ }
+    return { text: txt, tokens: int(us.total_tokens) || (pin + pout), prompt: pin, completion: pout };
   } catch (e) {
     return null;
   } finally { clearTimeout(t); }

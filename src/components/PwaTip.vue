@@ -14,6 +14,7 @@
    `?pwa=1` 可以强制预览，方便在桌面机上看样式。 */
 import { ref, onMounted, onUnmounted } from 'vue'
 import { detect } from '../lib/ua.js'
+import { deferred as bip, promptInstall } from '../lib/pwa.js'
 
 const KEY = 'pwa:tip:off'
 const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : ''
@@ -33,20 +34,28 @@ const force = typeof location !== 'undefined' && /[?&]pwa=1/.test(location.searc
 
 const show = ref(false)
 const open = ref(false)
-/* ios | android，决定教程面板里画哪一套步骤 */
-const mode = ref(isIos ? 'ios' : 'android')
+/* 四套教程：ios / android / mac / desktop。
+   以前只有 ios 和「其它」，结果 Mac 上点开会看到「点右上角的 ⋮ 菜单」这种安卓路径。 */
+const autoMode = isIos ? 'ios' : (isAndroid ? 'android' : (env.mac ? 'mac' : 'desktop'))
+const mode = ref(autoMode)
 
-/* 安卓 Chrome 的安装事件，拿到就存着，用掉一次即失效 */
-let deferred = null
-
-function onBip(e) {
-  e.preventDefault()
-  deferred = e
+const TITLES = {
+  ios: '加到 iPhone 主屏幕',
+  android: env.harmony ? '加到桌面' : '加到安卓主屏幕',
+  mac: '加到 Mac 程序坞',
+  desktop: '装到桌面',
+}
+const FINE = {
+  ios: '用的是 Safari 自带的分享菜单，不用装任何东西。',
+  android: '它不是一个独立的 App，装的是这个网页本身，二十来 KB，也不占后台。',
+  mac: 'Safari 会把它存成一个网页 App，不是安装包，不占额外空间。',
+  desktop: '装的是这个网页本身，一个壳的大小，不占额外空间。',
 }
 
+/* 安卓 Chrome 的安装事件由 lib/pwa.js 统一保存（main.js 里最早挂的监听），
+   这里只读不写——以前两边各存一份，组件挂载晚于事件就永远是 null。 */
 onMounted(() => {
   window.addEventListener('pwa:guide', onGuide)
-  window.addEventListener('beforeinstallprompt', onBip)
 
   if (force) { show.value = true; return }
   if (!canTip || isWx || isStandalone) return
@@ -57,28 +66,26 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('pwa:guide', onGuide)
-  window.removeEventListener('beforeinstallprompt', onBip)
 })
 
-/* 关于页那两个按钮带 detail 进来 */
-function onGuide(e) {
-  mode.value = (e && e.detail) === 'android' ? 'android' : 'ios'
+/* 关于页那两个按钮带 detail 进来：安卓能原生弹就先弹，弹不了再开教程 */
+async function onGuide(e) {
+  const raw = (e && e.detail) || autoMode
+  const want = raw === 'iphone' ? 'ios' : raw
+  if (want === 'android' && isAndroid) {
+    const r = await promptInstall()
+    if (r === 'accepted' || r === 'dismissed') { closeTip(); return }
+  }
+  mode.value = TITLES[want] ? want : autoMode
   open.value = true
 }
 
 /* 顶部条上的按钮：安卓能原生弹就直接弹，弹不了再走教程 */
-function tut() {
-  mode.value = isIos ? 'ios' : 'android'
-  if (isAndroid && deferred) {
-    const d = deferred
-    deferred = null
-    try {
-      d.prompt()
-      if (d.userChoice && typeof d.userChoice.then === 'function') {
-        d.userChoice.then(() => closeTip()).catch(() => {})
-      } else { closeTip() }
-      return
-    } catch (e) { /* 掉下来走教程 */ }
+async function tut() {
+  mode.value = autoMode
+  if (isAndroid && bip.value) {
+    const r = await promptInstall()
+    if (r === 'accepted' || r === 'dismissed') { closeTip(); return }
   }
   open.value = true
 }
@@ -112,7 +119,7 @@ function done() {
   <div v-if="open" class="pwa-mask" @click.self="done">
     <section class="pwa-sheet" role="dialog" aria-modal="true" aria-labelledby="pwa-h">
       <header class="pwa-hd">
-        <h2 id="pwa-h">{{ mode === 'ios' ? '加到 iPhone 主屏幕' : (env.harmony ? '加到桌面' : '加到安卓主屏幕') }}</h2>
+        <h2 id="pwa-h">{{ TITLES[mode] || '加到主屏幕' }}</h2>
         <button class="pwa-x" type="button" aria-label="关闭" @click="done">×</button>
       </header>
 
@@ -157,7 +164,7 @@ function done() {
       </ol>
 
       <!-- 安卓：入口在浏览器菜单里，名字随版本变，所以两步都要说清 -->
-      <ol v-else class="pwa-steps">
+      <ol v-else-if="mode === 'android'" class="pwa-steps">
         <li>
           <span class="pwa-ic" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -195,11 +202,86 @@ function done() {
         </li>
       </ol>
 
-      <p class="pwa-fine">
-        {{ mode === 'android'
-          ? '它不是一个独立的 App，装的是这个网页本身，二十来 KB，也不占后台。'
-          : '用的是 Safari 自带的分享菜单，不用装任何东西。' }}
-      </p>
+      <!-- Mac：Safari 走「文件 → 添加到程序坞」，Chrome/Edge 走地址栏的安装图标 -->
+      <ol v-else-if="mode === 'mac'" class="pwa-steps">
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>先看地址栏右端</b>
+            <span>Safari 会出现「在网页 App 中打开」，Chrome / Edge 是一个小显示器图标，有就直接点</span>
+          </div>
+        </li>
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 6h16M4 12h16M4 18h9" /><path d="M17 16.5 19.5 19 17 21.5" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>没看到就用菜单栏</b>
+            <span>Safari：菜单栏「文件」→「添加到程序坞」；Chrome / Edge：右上角「⋮」→「安装…」</span>
+          </div>
+        </li>
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.5 9.5 17 19 7" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>确认名字，点「添加」</b>
+            <span>之后从程序坞或启动台打开，是独立窗口，没有地址栏</span>
+          </div>
+        </li>
+      </ol>
+
+      <!-- 桌面 Windows / Linux：入口在地址栏右侧的安装图标，或浏览器菜单里的「安装」 -->
+      <ol v-else class="pwa-steps">
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M12 8v4M10 10.5 12 12.5l2-2" /><path d="M8 20h8" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>看地址栏右侧的安装图标</b>
+            <span>Chrome、Edge 是一个显示器带向下箭头的按钮，点一下就能装</span>
+          </div>
+        </li>
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <circle cx="12" cy="5.4" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="18.6" r="1.7" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>找不到就翻右上角的「⋮」菜单</b>
+            <span>里面有一项叫「安装 MJJer 天气」或「将此页作为应用安装」</span>
+          </div>
+        </li>
+        <li>
+          <span class="pwa-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.5 9.5 17 19 7" />
+            </svg>
+          </span>
+          <div class="pwa-step">
+            <b>点「安装」</b>
+            <span>桌面上会多一个图标，从它进来是独立窗口，没有地址栏</span>
+          </div>
+        </li>
+      </ol>
+
+      <p class="pwa-fine">{{ FINE[mode] }}</p>
       <button class="pwa-go" type="button" @click="done">知道了</button>
     </section>
   </div>

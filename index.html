@@ -5,6 +5,22 @@
   <meta name="viewport"
         content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#0b1f33">
+  <!-- 首屏先把浏览器工具条染成大致对的天色，别等 Vue 挂起来再从深蓝跳一下。
+       阈值和 src/lib/date.js 的 isNightHour 一致（6 点前 / 19 点后算夜），
+       精确到天气场景的取值在 src/lib/theme.js，Vue 挂载后接管。 -->
+  <script>
+    try {
+      var _h = new Date().getHours()
+      var _n = _h < 6 || _h >= 19
+      /* 安卓 PWA 里系统导航栏不听 theme-color，只能给透明让它透出页面底色，
+         见 src/lib/theme.js 的 isAndroidPwa() */
+      var _pwa = /Android/i.test(navigator.userAgent) &&
+        (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) &&
+        !/[?&]tc=solid/.test(location.search)
+      document.querySelector('meta[name="theme-color"]')
+        .setAttribute('content', _pwa ? '#00000000' : (_n ? '#0b1f33' : '#5b8dc4'))
+    } catch (e) {}
+  </script>
   <meta name="format-detection" content="telephone=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">

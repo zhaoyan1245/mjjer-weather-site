@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import SkyLayer from './components/SkyLayer.vue'
 import HeaderBar from './components/HeaderBar.vue'
 import TabDock from './components/TabDock.vue'
@@ -33,7 +33,7 @@ import PwaTip from './components/PwaTip.vue'
 import { getWeather, getAdvice, getFused, getChart, searchCity, searchPinyin, getLandscape, getScenicAi, getIpGeo, getNowcast,
          getPrecip, getExtra, getWarn, getLabels, boot, getHist, getVisit,
          getRecent, removeRecentRemote, clearRecentRemote } from './lib/api.js'
-import { SCENE_OF, NIGHT_ICONS } from './lib/theme.js'
+import { SCENE_OF, NIGHT_ICONS, applyThemeColor } from './lib/theme.js'
 import { hhmm, isNightHour } from './lib/date.js'
 import { hideBoot } from './lib/boot.js'
 import { readFav, writeFav, toFav, dropLegacy, FAV_LIMIT } from './lib/fav.js'
@@ -53,6 +53,9 @@ const err = ref('')
 const updated = ref('--:--')
 const scene = ref('')
 const isNight = ref(isNightHour())
+/* 浏览器工具条/状态栏跟着天色走：白天亮蓝、夜里深蓝，场景一变就换。
+   必须写在 isNight 之后，否则 immediate 会撞上 TDZ（线上白屏过两次，别挪上去）。 */
+watch([isNight, scene], ([n, s]) => applyThemeColor(n, s), { immediate: true })
 const srcLabel = ref('')
 const degraded = ref(false)
 const scenicFallback = ref(false)
@@ -144,6 +147,18 @@ const mailOpen = ref(false)
 const curLoc = ref(null)      // 当前地点对象，邮件订阅要用
 const nowcast = ref(null)
 const cmpOpen = ref(false)
+/* 关掉面板回到天气时，雷达图、逐小时曲线、地图容器都要重挂一遍，
+   给它一个上浮淡入，别让画面硬生生跳回来 */
+/* panelOpen 依赖下面这几个 ref，必须等它们都初始化后才能 watch */
+watch(panelOpen, (v, old) => {
+  if (v || !old) return
+  paneFlash.value = false
+  requestAnimationFrame(() => {
+    paneFlash.value = true
+    setTimeout(() => { paneFlash.value = false }, 360)
+  })
+})
+
 const searchOpen = ref(false)
 const keyword = ref('')
 const results = ref([])
@@ -186,6 +201,10 @@ function newToken() {
 function stateQS(st) {
   const q = new URLSearchParams()
   q.set('u', st.u)
+  /* 玻璃档位的调试参数要跟着地址栏走：这个函数会整体重写 query，
+     不带上的话 ?glass=hi 在启动后就被抹掉，档位也就换不了 */
+  const glass = new URLSearchParams(location.search).get('glass')
+  if (glass) q.set('glass', glass)
   if (st.view === 'about') q.set('v', 'about')
   if (st.view === 'ledger') q.set('v', 'ledger')
   if (st.view === 'cmp') q.set('v', 'cmp')
@@ -1544,7 +1563,11 @@ onUnmounted(() => {
                    :lon="curLoc && curLoc.lon" :name="curLoc && curLoc.name"
                    :scenic="isScenic" :hf="curLoc && curLoc.hf"
                    :elev="(curLoc && curLoc.elev) || (landscape && landscape.baseElev) || 0" />
-        <template v-else>
+        <!-- 天气内容常驻：面板打开只隐藏、不卸载。
+             这一层原来用 v-else，每次切面板都要把整棵子树拆掉再建回来，
+             实测一次重建在桌面就有 50~66ms 主线程长任务，中端机上就是肉眼可见的卡。
+             用 display:contents 的包裹层 + v-show，布局完全不变，切换只改 display。 -->
+        <div class="cw" v-show="!panelOpen">
         <div v-if="nearTip" class="near-tip">
           <span class="nt-i" aria-hidden="true"></span>
           <span class="nt-t">你在 <b>{{ nearTip.name }}</b> 附近 · {{ distTxt(nearTip.distKm) }}<template v-if="nearTip.more">，附近还有 {{ nearTip.more }} 个景区</template></span>
@@ -1590,7 +1613,7 @@ onUnmounted(() => {
           <DailyGrid :ranges="gridRanges" :range="gridRange" :days="gridDays" @select="loadGrid" />
         </div>
 
-        </template>
+        </div><!-- /cw 天气内容常驻层 -->
         <FooterNote :err="err" :src-label="srcLabel" :degraded="degraded" :stale="stale" :scenic-fallback="scenicFallback" :lake="isLakeScenic" :map-provider="mapProvider" :visit="visit" :icp="siteIcp" :hk="isHK" />
       </template>
     </main>

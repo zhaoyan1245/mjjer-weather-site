@@ -17,7 +17,7 @@
   --dock-pad-x:clamp(6px,.42vw,9px);
   --dock-min-w:0px;
   --dock-r:clamp(20px,1.4vw,26px);
-  --dock-blur:10px;
+  --dock-blur:14px;
   --dock-glow-r:clamp(110px,7vw,210px);
   /* 返回按钮占位宽：12 左留白 + 56 按钮 + 4 间距 */
   --back-slot:76px;
@@ -37,16 +37,24 @@
   gap:1px;
   padding:var(--dock-pad-y) var(--dock-pad-x);
   border-radius:var(--dock-r);
-  border:1px solid rgba(255,255,255,.13);
-  background:rgba(11,32,55,.86);
+  border:1px solid rgba(255,255,255,.15);
+  /* 基础底：不再靠 blur 兜底，所以不透明度要自己撑住白字；
+     材质感交给 .dock-glass 的白色渐变 + .dock-edge 的描边和内高光 */
+  background:rgba(9,26,46,.90);
   max-width:calc(100vw - 24px);
   overflow:visible;
   scrollbar-width:none;
   isolation:isolate;
-  box-shadow:0 12px 30px rgba(4,16,30,.34);
+  /* 布局隔离：条内部的任何变化（药丸移动、标签变化）不要回流到外面的卡片 */
+  contain:layout;
+  box-shadow:0 16px 38px rgba(4,16,30,.42);
   transition:box-shadow .3s ease,border-color .3s ease;
 }
 .dock::-webkit-scrollbar{display:none}
+
+/* 昼夜两档底色：白天背景是亮天空，遮少了白字就读不出来；夜里背景本身深，可以再收一点 */
+.app.day .dock:not(.is-top){background:rgba(10,28,48,.94)}
+.app.night .dock:not(.is-top){background:rgba(5,16,30,.88)}
 
 /* 薄模糊：只补一点材质感，不抢主视觉 */
 .dock-glass{
@@ -54,14 +62,16 @@
   inset:0;
   z-index:0;
   border-radius:inherit;
-  background:linear-gradient(180deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.03) 52%,rgba(255,255,255,.06) 100%);
-  -webkit-backdrop-filter:blur(var(--dock-blur)) saturate(130%);
-  backdrop-filter:blur(var(--dock-blur)) saturate(130%);
+  background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.04) 52%,rgba(255,255,255,.08) 100%);
+  /* 全平台统一基础档：不做背景模糊。
+     背后是云/雨的逐帧动画，backdrop 每帧都要重新采样，中端安卓压不住，
+     高档机上也只是把「卡」变成「看不出来卡」。这里纯静态合成。 */
   pointer-events:none;
 }
 
-/* 光标跟随柔光 */
+/* 光标跟随柔光：已随液态玻璃一并关闭，DOM 层保留但不再绘制 */
 .dock-glow{
+  display:none;
   position:absolute;
   inset:0;
   z-index:1;
@@ -71,8 +81,6 @@
       rgba(255,255,255,.30) 0%,
       rgba(255,255,255,.12) 34%,
       rgba(255,255,255,0) 70%);
-  opacity:calc(var(--glow) * .8);
-  transition:opacity .36s ease;
   pointer-events:none;
 }
 
@@ -83,20 +91,84 @@
   z-index:5;
   border-radius:inherit;
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.22),
-    inset 0 -1px 0 rgba(255,255,255,.06);
+    inset 0 1px 0 rgba(255,255,255,.24),
+    inset 0 -1px 0 rgba(255,255,255,.08);
   pointer-events:none;
 }
+
+/* 边缘镜面高光：一圈 conic 渐变再用 mask 抠成 1.2px 的边，
+   模拟玻璃边沿反光。纯 CSS，不动背后内容的几何，所以不会拖帧。 */
+.dock-sheen{
+  position:absolute;
+  inset:0;
+  z-index:6;
+  border-radius:inherit;
+  padding:1.2px;
+  pointer-events:none;
+  background:conic-gradient(from var(--sh-angle,205deg),
+    rgba(255,255,255,0) 0deg,
+    rgba(255,255,255,.55) 26deg,
+    rgba(255,255,255,.10) 74deg,
+    rgba(255,255,255,0) 138deg,
+    rgba(255,255,255,.34) 208deg,
+    rgba(255,255,255,.06) 258deg,
+    rgba(255,255,255,0) 330deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  opacity:.9;
+  transition:opacity .3s ease;
+  /* 只呼吸不透明度。opacity 是合成器属性，渐变和遮罩光栅化一次就能反复复用。
+     之前用 --sh-angle 动画渐变角度，等于每帧重算 conic + 重做 mask 复合，
+     在 Adreno 710 上就是「Dock 卡」的主因——那点沿边滑动肉眼几乎察觉不到，
+     代价却是整层每帧重绘。 */
+  animation:none;
+  display:none;
+}
+@keyframes sheenBreath{from{opacity:.58}to{opacity:.92}}
+
+/* 色散边：真实玻璃边缘会把不同波长折射到略微不同的位置，
+   这里用冷暖两条极细的环叠在 sheen 上，只做 0.3px 的错位，肉眼是「边沿有颜色」而不是「有彩带」 */
+.dock-disp{
+  position:absolute;
+  inset:0;
+  z-index:7;
+  border-radius:inherit;
+  padding:1px;
+  pointer-events:none;
+  display:none;
+  mix-blend-mode:screen;
+  opacity:.55;
+  background:conic-gradient(from calc(var(--sh-angle,205deg) - 6deg),
+    rgba(255,255,255,0) 0deg,
+    rgba(255,138,120,.22) 22deg,
+    rgba(255,255,255,0) 56deg,
+    rgba(255,255,255,0) 196deg,
+    rgba(120,190,255,.20) 214deg,
+    rgba(255,255,255,0) 250deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+}
+/* sheen 已关闭，悬停不再提亮 */
 
 /* 选中项后的白药丸 */
 .dock-pill{
   position:absolute;
+  left:0;
+  top:0;
   z-index:1;
+  /* 位置走 transform，不用 left/top：left/top 是布局属性，每帧都要走一遍
+     layout + paint；药丸又正好叠在有 backdrop-filter 的 Dock 里，重绘还会
+     带着玻璃重新采样。切 tab 时那一下顿，主要就是这两件事叠在一起。
+     transform 只交给合成器，不碰布局。 */
+  will-change:transform;
   border-radius:calc(var(--dock-r) - var(--dock-pad-y) + 2px);
   background:linear-gradient(180deg,#ffffff 0%,#eef4fa 100%);
   box-shadow:0 3px 10px rgba(4,16,30,.22);
-  transition:left .32s cubic-bezier(.34,.78,.2,1),
-             top .32s cubic-bezier(.34,.78,.2,1),
+  transition:transform .32s cubic-bezier(.34,.78,.2,1),
              width .26s cubic-bezier(.34,.78,.2,1),
              height .26s cubic-bezier(.34,.78,.2,1);
   pointer-events:none;
@@ -105,6 +177,7 @@
 .dock-item{
   position:relative;
   z-index:2;
+  text-shadow:0 1px 2px rgba(0,0,0,.28);
   flex:0 0 auto;
   display:flex;
   flex-direction:column;
@@ -171,6 +244,8 @@
 }
 .dock.is-top .dock-glass,
 .dock.is-top .dock-glow,
+.dock.is-top .dock-sheen,
+.dock.is-top .dock-disp,
 .dock.is-top .dock-edge{display:none}
 .dock.is-top .dock-pill{
   border-radius:9px;
@@ -259,13 +334,32 @@ html.dock-rail body .app{padding-right:calc(90px + env(safe-area-inset-right,0px
 
 /* 1x / 1.5x 屏：收模糊、实描边，保证不糊 */
 @media(max-resolution:1.6dppx){
-  .dock{--dock-blur:6px;border-color:rgba(255,255,255,.16)}
+  .dock{--dock-blur:12px;border-color:rgba(255,255,255,.16)}
   .dock.is-top{border-color:rgba(255,255,255,.20);background:rgba(255,255,255,.11)}
+}
+
+/* ---- 玻璃档位已停用：全平台统一基础档 ----
+   TabDock.vue 仍会给 .dock 挂 glass-hi / mid / lite，并把 GPU/SoC 写进
+   <html data-gpu data-soc data-glass>，但这里不再对三个档位做任何差异化。
+   想恢复真玻璃：给 .dock-glass 加回 backdrop-filter:blur(Npx) saturate(130%)，
+   再把上面 .dock / .app.day / .app.night 的底色降回 .72 / .82 / .68 即可。 */
+
+/* 不支持背景模糊（老安卓 WebView / 老 Firefox）：底色退回接近实底，保证可读 */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .dock:not(.is-top){background:rgba(9,26,46,.90)}
+  .dock-sheen,.dock-disp{display:none}
 }
 
 /* 减少动态效果 */
 @media(prefers-reduced-motion:reduce){
+  .dock-sheen{animation:none}
   .dock-pill,.dock,.dock-item,.dock-item .ic,.dock-glow{transition:none}
+}
+
+/* 全屏 PWA：手势条浮在页面之上，药丸条和返回钮要再抬一点才不贴着它 */
+@media (display-mode: fullscreen){
+  .dock{bottom:calc(22px + env(safe-area-inset-bottom))}
+  .back-fab.v-float{bottom:calc(22px + env(safe-area-inset-bottom))}
 }
 
 /* ================= 独立返回按钮（从药丸条里拆出来） ================= */
@@ -306,11 +400,9 @@ html.dock-rail body .app{padding-right:calc(90px + env(safe-area-inset-right,0px
   width:56px;
   height:56px;
   border-radius:19px;
-  background:rgba(11,32,55,.86);
+  background:rgba(11,32,55,.92);
   border-color:rgba(255,255,255,.13);
   box-shadow:0 12px 30px rgba(4,16,30,.34);
-  -webkit-backdrop-filter:blur(10px) saturate(130%);
-  backdrop-filter:blur(10px) saturate(130%);
 }
 .back-fab.v-float .ic{width:20px;height:20px}
 

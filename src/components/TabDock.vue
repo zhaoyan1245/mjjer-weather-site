@@ -6,6 +6,7 @@
    形态由外部传入（lib/dockmode.js 判定），本组件只负责渲染与药丸跟随。
    独立文件资源：本组件 + tab-dock.css，不掺进 app.css */
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { detectGlassTier } from '../lib/glass-tier.js'
 import { mailOn } from '../lib/mbkey.js'
 import '../assets/tab-dock.css'
 
@@ -47,7 +48,19 @@ function publishRailBottom() {
   root.setProperty('--dock-rail-edge', Math.round((window.innerWidth - r.right) + (r.width - 52) / 2) + 'px')
 }
 
+/* 切 tab 时 watch(items) 和 ResizeObserver 会连着来好几次，
+   每次都 getBoundingClientRect + getComputedStyle 就是连续强制同步布局。
+   合并到一帧里，最多算一次。 */
+let placeRaf = 0
 function placePill() {
+  if (placeRaf) return
+  placeRaf = requestAnimationFrame(() => {
+    placeRaf = 0
+    doPlacePill()
+  })
+}
+
+function doPlacePill() {
   const eq = dockEl.value
   if (!eq) return
   const el = eq.querySelector('.dock-item.on')
@@ -76,7 +89,10 @@ let raf = 0
 function onMove(e) {
   const el = dockEl.value
   if (!el) return
-  if (e.pointerType === 'mouse') el.classList.add('can-hover')
+  /* 只认鼠标。手指划过 Dock 时 pointermove 一样会来，而这里改的是
+     radial-gradient 的位置，等于每帧重绘一层柔光——手机上没必要，也太贵。 */
+  if (e.pointerType !== 'mouse') return
+  el.classList.add('can-hover')
   const r = el.getBoundingClientRect()
   const x = e.clientX - r.left
   const y = e.clientY - r.top
@@ -95,6 +111,7 @@ function onLeave() {
 let ro = null
 onMounted(() => {
   nextTick(placePill)
+  dockEl.value?.classList.add('glass-' + detectGlassTier().tier)
   /* 有精细指针（真实鼠标）才挂 hover 光效，不依赖 hover:hover 媒体查询——
      远程桌面/部分环境会把它报成 none，导致整套 hover 消失 */
   const mq = window.matchMedia
@@ -112,6 +129,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   if (ro) ro.disconnect()
   if (raf) cancelAnimationFrame(raf)
+  if (placeRaf) cancelAnimationFrame(placeRaf)
 })
 
 function onResize() {
@@ -139,8 +157,10 @@ const cls = computed(() => ({
     <span class="dock-glass"></span>
     <span class="dock-glow"></span>
     <span class="dock-edge"></span>
+    <span class="dock-sheen" aria-hidden="true"></span>
+    <span class="dock-disp" aria-hidden="true"></span>
     <span v-show="pill.ready" class="dock-pill" :style="{
-      left: pill.left + 'px', top: pill.top + 'px',
+      transform: 'translate3d(' + pill.left + 'px,' + pill.top + 'px,0)',
       width: pill.width + 'px', height: pill.height + 'px',
     }"></span>
     <button v-for="it in items" :key="it.k" type="button"

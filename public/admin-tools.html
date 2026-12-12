@@ -119,7 +119,7 @@ pre{margin:10px 0 0;padding:13px;border-radius:11px;background:rgba(0,0,0,.35);b
 
     <div class="card">
       <div class="row" style="margin-bottom:12px">
-        <div><b style="font-size:14px">API 用量</b><span class="hint" style="margin-left:8px" id="usMonth"></span></div>
+        <div><b style="font-size:14px">API 用量</b><span class="hint" style="margin-left:8px" id="usMonth"></span><span class="hint" style="margin-left:10px" id="usAi"></span></div>
         <div class="spacer"></div>
         <button onclick="runGuard()">立即检查告警</button>
         <button onclick="saveUsage()">保存设置</button>
@@ -540,6 +540,13 @@ const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-CN'));
 function renderUsage(u) {
   __us = u;
   $('usMonth').textContent = u.month ? u.month.replace('-', ' 年 ') + ' 月' : '';
+  /* 豆包按 token 计费，钱数单独挂一行，不塞进配额表格（那张表按次数算） */
+  const aT = u.aiToday || {}, aM = u.aiMonth || {};
+  $('usAi').innerHTML = aT.calls
+    ? 'AI 花费：今日 <b>¥' + (aT.cost || 0).toFixed(aT.cost < 0.1 ? 3 : 2) + '</b>'
+      + '（' + aT.calls + ' 次 · ' + fmtN(aT.tokens) + ' tokens）'
+      + ' · 本月 ¥' + (aM.cost || 0).toFixed(2) + '（' + fmtN(aM.calls) + ' 次）'
+    : 'AI 花费：今日暂无调用';
   const rows = (u.list || []).filter((s) => s.month || s.quota).map((s) => {
     const pct = s.pct == null ? null : s.pct;
     const cls = pct == null ? '' : (pct >= 90 ? 'bad' : (pct >= 70 ? 'warn' : ''));

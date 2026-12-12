@@ -132,6 +132,11 @@
   filter:saturate(.72) brightness(.86) contrast(.96);
   filter:saturate(.72) brightness(.86) contrast(.96)
 }
+/* 天地图给的是浅色矢量瓦片（米白陆地 + 浅蓝海）。这里不用反色：
+   反色会把海翻成暖色、陆地怼到纯黑，层次全丢。直接压到三成亮度——
+   陆地落在深灰、海是更深的蓝，跟站内深蓝卡片一个调子；注记层反向成白字 */
+.basemap.td-vec{filter:brightness(.27) contrast(1.04) saturate(.5)}
+.basemap.td-cva{filter:invert(1) brightness(.95)}
 .mapctl{
   position:absolute;
   left:8px;

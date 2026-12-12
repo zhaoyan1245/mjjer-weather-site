@@ -2,10 +2,29 @@
    由 app.css 按域拆分而来，顺序即层叠顺序，勿随意调整 @import 次序 */
 
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* 深色只声明在表单控件上，不要写到 :root：
+   :root 的 color-scheme 会被安卓 Chrome 理解成「整页是深色 UI」，
+   它会据此把 PWA 底部的系统导航栏涂成近黑，meta theme-color 就跟不过去，
+   表现就是「顶部状态栏是暖黄、下面一条还是深蓝」。
+   控件单独声明一样能让 iOS 的 select/日期选择器按深色渲染。 */
+input,textarea,select,option,button{color-scheme:dark}
+/* 没有 color-scheme 兜底后，桌面滚动条会变浅色，这里给它一个中性深色 */
+html{scrollbar-color:rgba(255,255,255,.26) transparent}
 html,body{height:100%}
 body{background:#0e1c2e;overflow-x:hidden;overflow-y:auto}
 /* 字体栈只在这里定义一处：安卓 ROM / 鸿蒙 / 苹方 / Windows 依次兜底 */
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC", "HarmonyOS Sans SC","HarmonyOS Sans","MiSans","Noto Sans CJK SC","HarmonySansWeb","Microsoft YaHei",system-ui,sans-serif}
+
+/* ================= 全屏 PWA（manifest display=fullscreen）=================
+   Android 15 起手势导航栏被强制透明、setNavigationBarColor 废弃，
+   standalone 下那条底栏只能用安装时的 manifest 主题色，永远跟不了天色。
+   改成全屏后系统栏透明、页面铺满，底栏自然透出页面背景 → 颜色就跟着场景走了。
+   代价是状态栏和手势条不再占位，env() 会在全屏模式下退化成 0，
+   所以这里自己补一层最小安全边，别让城市名顶到挖孔上、Dock 压在手势条上。 */
+@media (display-mode: fullscreen){
+  .app{padding-top:calc(26px + env(safe-area-inset-top));
+       padding-bottom:calc(30px + env(safe-area-inset-bottom))}
+}
 
 /* ================= 舞台 ================= */
 .app{position:relative;min-height:100vh;min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;
@@ -17,7 +36,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display"
 .app.day.scene-cloudy{background:linear-gradient(170deg,#5b8dc4 0%,#8fb4d6 50%,#c3d6e6 100%)}
 .app.day.scene-overcast{background:linear-gradient(170deg,#59687a 0%,#8795a3 50%,#b3bec8 100%)}
 .app.day.scene-rain{background:linear-gradient(170deg,#2b3c4e 0%,#41596e 50%,#6b8299 100%)}
-.app.day.scene-snow{background:linear-gradient(170deg,#5e7791 0%,#8fa8bd 50%,#cdd9e4 100%)}
+.app.day.scene-snow{background:linear-gradient(170deg,#5e7791 0%,#8aa2b8 50%,#b6c5d4 100%)}
 .app.day.scene-fog{background:linear-gradient(170deg,#6e7c88 0%,#94a1ac 50%,#c5ced6 100%)}
 .app.day.scene-thunder{background:linear-gradient(170deg,#1e2833 0%,#33414f 50%,#5a6b7c 100%)}
 .app.night{background:linear-gradient(170deg,#08111f 0%,#14213a 50%,#243550 100%)}
@@ -89,6 +108,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display"
   100%{transform:translate3d(-20px,116vh,0)}}
 
 /* 雾 */
+/* 雾霾：整体压一层暖黄薄纱，雾团本身也从纯白改成带土黄的浮尘，
+   否则在黄底上会显成一块块白云，不像霾 */
 .sky-fog{-webkit-mask:linear-gradient(180deg,#000 0%,#000 72%,rgba(0,0,0,.15) 100%);
         mask:linear-gradient(180deg,#000 0%,#000 72%,rgba(0,0,0,.15) 100%)}
 .sky-fog span{position:absolute;border-radius:50%;filter:blur(30px);
@@ -174,6 +195,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display"
 .hero .wi{width:clamp(54px,15vw,74px);height:clamp(54px,15vw,74px);filter:drop-shadow(0 4px 12px rgba(0,0,0,.25))}
 
 /* ================= 天气图标（内联 SVG，见 WeatherIcon.vue） ================= */
+
+/* 图标配色：默认全白，只给三个「颜色本身就是语义」的放暖黄。
+   云 / 雨 / 雪的形状已经说明天气，再上色既重复又容易和场景底色打架
+   （雪景渐变底端 #cdd9e4 很浅，白图标已经偏淡，再换冷色会更糊）。
+   暖黄 #ffd75e 和品牌 logo 里的太阳同色，三处统一。 */
+.wi-fog{color:#f5ad1b}
+.wi-fog .wx-cloud{color:#fff8e8}
+/* 太阳：圆 + 八条光芒都黄，云压在上面的话云仍是白的 */
+.wi-sun .wx-sun,
+.wi-suncloud .wx-sun{color:#ffd75e}
+/* 闪电：黄一下才有「亮」的感觉，配合 wx-flash 的闪烁 */
+.wi-thunder .wx-bolt{color:#ffd75e}
 
 .wi{background-repeat:no-repeat;background-position:center;background-size:contain;display:inline-block;flex:0 0 auto}
 .temp{font-size:clamp(66px,20vw,104px);font-weight:200;line-height:.95;letter-spacing:-4px;

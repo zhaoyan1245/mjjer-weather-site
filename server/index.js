@@ -25,6 +25,8 @@ const HST = require('./history');
 const GEO = require('./geo');
 const V = require('./visit');
 const RV = require('./recent');
+/* 用量记账：天地图瓦片数由前端上报进来（/api?tilehit=1），后台看板直接读同一份 */
+const U = require('./usage');
 
 const PORT = parseInt(process.env.PORT || '80', 10);
 const STATIC = process.env.STATIC_DIR || path.join(__dirname, 'public');
@@ -43,6 +45,13 @@ function send(res, code, body, headers = {}) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
   res.writeHead(code, Object.assign({ 'Content-Length': buf.length }, headers));
   res.end(buf);
+}
+
+/* 天地图个人开发者默认 1 万次/天/服务，留 5% 余量在前端提前退让；
+   部署者额度不一样时改 .env 里的 TD_DAILY_LIMIT */
+function tdLimit() {
+  const n = parseInt(process.env.TD_DAILY_LIMIT || '', 10);
+  return n > 0 ? n : 10000;
 }
 
 function json(res, obj, status = 200, extra = {}) {
@@ -177,6 +186,12 @@ async function handleApi(req, res, q, rawQS) {
     return json(res, {
       code: '200',
       mapbox: process.env.MAPBOX_TOKEN || '',
+      /* 天地图 tk（浏览器端 key）：配了就国内底图默认走天地图，没配就退回高德 */
+      tianditu: process.env.TIANDITU_TK || '',
+      /* 天地图今日已用瓦片数：瓦片是浏览器直连的，服务端看不到，只能靠前端逐片上报。
+         配额按「服务」算（vec / cva 各一份），这里合并计数并留 5% 余量提前退让 */
+      tdUsed: U.todayOf('tianditu'),
+      tdLimit: tdLimit(),
       /* 气温/降水/风速三个色彩图层走 OpenWeatherMap 瓦片，key 和 mapbox 一样不下发就自动隐藏 */
       owm: process.env.OWM_KEY || '',
       mail: M.ready ? M.ready() : false,
@@ -184,7 +199,32 @@ async function handleApi(req, res, q, rawQS) {
          源码公开时不带任何部署者专属信息，谁部署谁自己填 */
       icp: process.env.SITE_ICP || '',
       siteUrl: process.env.SITE_URL || '',
-    }, 200, { 'Cache-Control': 'public, max-age=600' });
+    }, 200, { 'Cache-Control': 'public, max-age=120' });
+  }
+
+  /* ---- 天地图瓦片用量上报（前端每攒一批报一次，返回今日累计供熔断用） ---- */
+  if (has(q, 'tilehit')) {
+    return new Promise((resolve) => {
+      if (req.method !== 'POST') return resolve(json(res, { ok: 0, msg: '需要 POST' }, 405));
+      let body = '';
+      req.on('data', (c) => { body += c; if (body.length > 512) req.destroy(); });
+      req.on('end', () => {
+        let n = 0;
+        try {
+          const o = JSON.parse(body || '{}');
+          n = Math.max(0, Math.min(2000, Math.round(Number(o.ok) || 0)));
+        } catch (e) { /* 坏包就当 0：记账不能报错 */ }
+        if (n) U.bump('https://t0.tianditu.gov.cn/vec_w/wmts', n);
+        const used = U.todayOf('tianditu');
+        const limit = tdLimit();
+        resolve(json(res, {
+          ok: 1, used, limit,
+          left: Math.max(0, limit - used),
+          /* 前端据此决定下一次还要不要用天地图 */
+          full: used >= Math.floor(limit * 0.95),
+        }));
+      });
+    });
   }
 
   /* ---- 地点名反查：收藏 / 列表里避免出现「未命名」 ---- */
@@ -769,7 +809,7 @@ async function handleApi(req, res, q, rawQS) {
 
 const API_KEYS = ['ping', 'hist', 'nation', 'geo', 'location', 'search', 'py', 'landscape', 'sun', 'ipgeo', 'visit', 'scenicai', 'lakeinsight', 'laketemp', 'gate', 'turnstile',
   'hydro', 'precip', 'extra', 'warn', 'warns', 'curve', 'fused', 'compare', 'advice', 'hourly', 'chart',
-  'subscribe', 'confirm', 'unsub', 'cfg', 'ledger', 'label', 'trip', 'nowcast', 'wxf', 'recent'];
+  'subscribe', 'confirm', 'unsub', 'cfg', 'ledger', 'label', 'trip', 'nowcast', 'wxf', 'recent', 'tilehit'];
 
 const server = http.createServer((req, res) => {
   res.req = req;

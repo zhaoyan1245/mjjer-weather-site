@@ -69,6 +69,15 @@
 }
 /* 底图压成暗色：高德只有浅色路网，用反相 + 低饱和换出暗底，热力才压得住 */
 .nation-map .leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.82) saturate(.55)}
+/* 天地图：leaflet 的 className 挂在图层容器上（不是每张瓦片），所以压暗写在容器级，
+   再把 img 上的那条反色清掉 —— 两层像素滤镜叠起来会黑成一片 */
+.nation-map .nation-td-vec{filter:brightness(.27) contrast(1.04) saturate(.5)}
+.nation-map .nation-td-cva{filter:invert(1) brightness(.95)}
+.nation-map .nation-td-vec .leaflet-tile,
+.nation-map .nation-td-cva .leaflet-tile{filter:none}
+/* Mapbox dark-v11 本身就是暗色，再吃 img 级那条反色会整屏发白，只留一点压暗 */
+.nation-map .nation-mb{filter:brightness(.9) saturate(.85)}
+.nation-map .nation-mb .leaflet-tile{filter:none}
 .nation-map .leaflet-container{
   background:#0b1a2b;
   font:inherit;

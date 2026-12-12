@@ -1,10 +1,23 @@
 <script setup>
+import { detect } from '../lib/ua.js'
 defineEmits(['close'])
 
 /* 交给 PwaTip 处理：不想为了一个教程面板再引一份状态进来 */
 function askPwa(platform) {
   window.dispatchEvent(new CustomEvent('pwa:guide', { detail: platform }))
 }
+
+/* 按平台只留一个按钮：iPhone 上放「加到安卓主屏幕」、Mac 上放「加到安卓」都只会让人多点一下 */
+const env = detect()
+const isIos = env.ios
+const isAndroid = env.android && !env.wechat
+const pwaMode = isIos ? 'ios' : (isAndroid ? 'android' : (env.mac ? 'mac' : 'desktop'))
+const pwaLabel = {
+  ios: '加到 iPhone 主屏幕',
+  android: env.harmony ? '加到桌面' : '加到安卓主屏幕',
+  mac: '加到 Mac 程序坞',
+  desktop: '装到桌面',
+}[pwaMode]
 </script>
 
 <template>
@@ -67,8 +80,7 @@ function askPwa(platform) {
 
     <!-- 顶部那条引导关掉之后，还能从这里找回来 -->
     <p class="about-pwa">
-      <button class="about-pwa-btn" type="button" @click="askPwa('android')">加到安卓主屏幕</button>
-      <button class="about-pwa-btn" type="button" @click="askPwa('iphone')">加到 iPhone 主屏幕</button>
+      <button class="about-pwa-btn" type="button" @click="askPwa(pwaMode)">{{ pwaLabel }}</button>
       <span>不用装 App，从图标进来是全屏的，没有地址栏</span>
     </p>
 
