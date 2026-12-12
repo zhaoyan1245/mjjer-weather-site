@@ -88,7 +88,8 @@
   animation:wbRing 2.8s ease-out infinite}
 .wb-ring.d2{animation-delay:1.4s}
 
-.wb-main{flex:1 1 auto;min-width:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.wb-main{flex:1 1 auto;min-width:0;-webkit-tap-highlight-color:transparent}
+.wb-main.tog{cursor:pointer}
 .wb-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .wb-top b{font-size:13.5px;font-weight:600;letter-spacing:.01em}
 .wb-lv{font-style:normal;font-size:10px;font-weight:600;padding:1.5px 6px;border-radius:5px;
@@ -101,7 +102,7 @@
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .wb-txt.full{-webkit-line-clamp:unset;display:block}
 .wb-foot{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:10px;opacity:.45}
-.wb-more{margin-left:auto;opacity:.9;border-bottom:1px dashed rgba(255,255,255,.4)}
+.wb-more{margin-left:auto;opacity:.9;padding:0 0 1px;border:0;border-bottom:1px dashed rgba(255,255,255,.4);background:none;font:inherit;color:inherit;cursor:pointer}
 .wb-rest{list-style:none;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.12)}
 .wb-rest li{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.7;opacity:.85}
 .wb-rest em{margin-left:auto;font-style:normal;font-size:10px;opacity:.5}

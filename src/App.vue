@@ -74,6 +74,12 @@ const srcWarn = computed(() => {
   const preferHf = srcPreferred.value === 'huafeng'
   const fromName = preferHf ? '华风爱科' : '和风天气'
   const toName = srcLabel.value || (preferHf ? '和风天气' : '华风爱科')
+  /* 彩云在景区排在和风之前，它给的是带地形订正的点位值，不走「按海拔推算」那套 */
+  if (toName.indexOf('彩云') >= 0) {
+    return preferHf
+      ? fromName + '无响应，已切到' + toName + '（景区点位值，带地形订正）'
+      : fromName + '无响应，已切到' + toName + '（备用源）'
+  }
   if (preferHf) return fromName + '无响应，已切到' + toName + '（备用源）· 山顶先按海拔推算，有景区站实测则直接用'
   return fromName + '无响应，已切到' + toName + '（备用源）'
 })
@@ -264,6 +270,7 @@ async function load(location, opts) {
       : data.source === 'owm' ? 'OpenWeatherMap'
       : data.source === 'nmc' ? '中央气象台'
       : data.source === 'hko' ? '香港天文台'
+      : data.source === 'caiyun' ? '彩云天气'
       : '和风天气'
     degraded.value = !!data.degraded
     srcPreferred.value = data.preferred || (data.source === 'huafeng' ? 'huafeng' : 'qweather')

@@ -1,6 +1,7 @@
 'use strict';
 /* 上游适配：和风 / 华风爱科 / Open-Meteo / 火山方舟 */
 
+const crypto = require('crypto');
 const C = require('./core');
 const { CFG, md5, rd, num, int, ymd } = C;
 
@@ -197,13 +198,22 @@ async function hfGet(pathQ, query = {}) {
 }
 
 async function hfKeyByGeo(lat, lon) {
+  /* 按 0.1° 取键缓存 7 天：hfKeyFor 在 bundle / curve / chart 各调一次，
+     不缓存等于同一城市每 15 分钟花 3 次华风额度做「坐标→点位 Key」换算，
+     而华风只有 500 次/天。与 hfByName 的 7 天缓存策略对齐。
+     失败不写缓存——临时故障不能被记成永久结论。 */
+  const ck = 'hfgeo:' + rd(lat, 1) + ',' + rd(lon, 1);
+  const hit = C.cacheRead(ck);
+  if (hit && hit.data) return hit.data;
   const r = await hfGet('/locations/v1/cities/geoposition/search.json', { q: `${lat},${lon}`, language: 'zh-cn' });
   if (!r || !r.Key) return null;
-  return {
+  const out = {
     key: r.Key,
     name: r.LocalizedName || '',
     adm1: (r.AdministrativeArea && r.AdministrativeArea.LocalizedName) || '',
   };
+  C.cacheWrite(ck, out, 604800);
+  return out;
 }
 
 async function hfNow(key) {
@@ -306,6 +316,9 @@ async function hfByName(name, lat, lon, adm1 = '') {
     if (score < bestD) { bestD = score; best = String(it.Key); }
   }
   if (best) C.cacheWrite(ck, best, 604800);
+  /* 负缓存：子景点名在华风 translate 里匹配不到时，一次景区页会发 6 个请求，
+     每个都落空，下次刷新继续 6 次——不记住就是持续漏额度。1 小时后重试。 */
+  else C.cacheWrite(ck, '', 3600);
   return best;
 }
 
@@ -526,6 +539,8 @@ function presToElev(p) {
 async function cnSk(cityId) {
   const id = String(cityId || '').trim();
   if (!/^\d{9}(\w{3})?$/.test(id)) return null;
+  /* 这条走的是网页内部接口、不经过 srcOk，所以开关要单独拦一次 */
+  if (!C.srcEnabled('cnweather')) return null;
   const now = Date.now();
   const hit = cnSkCache.get(id);
   if (hit && now - hit.t < CN_SK_TTL * 1000) return hit.data;
@@ -572,11 +587,21 @@ async function cnSk(cityId) {
   return null;
 }
 
+/* 强制新鲜：跳过 8 分钟内存缓存，直接打一次上游。
+   巡检（cn-probe）专供——它要判断的是「站点现在还活着吗」，
+   读缓存等于永远看不见断更（站点挂了以后缓存会一直命中旧的、还带 stale 标记）。 */
+async function cnSkFresh(cityId) {
+  const id = String(cityId || '').trim();
+  if (id) cnSkCache.delete(id);
+  return cnSk(id);
+}
+
 /* 按名字在中国天气网搜城市/景区代码（结果缓存 30 天，只作为内置映射缺失时的兜底） */
 const cnCodeCache = new Map();
 async function cnCode(name) {
   const key = String(name || '').trim();
   if (!key) return null;
+  if (!C.srcEnabled('cnweather')) return null;
   const hit = cnCodeCache.get(key);
   if (hit && Date.now() - hit.t < 30 * 86400 * 1000) return hit.v;
   let v = null;
@@ -842,7 +867,7 @@ async function owmNow(lat, lon) {
     precip: null,
     cloud: j.clouds && j.clouds.all != null ? int(j.clouds.all) : null,
     dew: C.dew(num(j.main.temp), int(j.main.humidity)),
-    obsTime: j.dt ? new Date(j.dt * 1000).toISOString().replace('T', ' ').slice(0, 16) : '',
+    obsTime: j.dt ? C.cst(j.dt * 1000).toISOString().replace('T', ' ').slice(0, 16) : '',
     note: '海平面气压',
   };
   C.srcResult('owm', true);
@@ -884,6 +909,193 @@ async function owmDaily(lat, lon, days) {
   C.srcResult('owm', true);
   C.cacheWrite(ck, out, 1800);
   return out;
+}
+
+/* ===================== 彩云天气 Caiyun（App Key + Secret 签名，按次计费） =====================
+ * 2026-12-12 接入。个人开发包共 2 万次额度，按调用次数扣、没有「剩余次数」响应头，
+ * 所以用量只能靠本地记账（usage.js 的 caiyun 行）看趋势，真打光了彩云回 401/403。
+ *
+ * 认证走官方的 App Key & App Secret 签名（Token 明写在 URL 里那种已不推荐）：
+ *   待签串 = {method}:{path}:{按参数名排序的 query}:{app_key}:{nonce}:{timestamp}
+ *   签名   = urlSafeBase64(HMAC-SHA256(待签串, app_secret))
+ * 三个头 x-cy-nonce / x-cy-timestamp / x-cy-signature 缺一个就是 401。
+ * path 必须与真实请求路径逐字符一致（连经纬度的小数位都不能改），所以下面统一用同一个变量拼。
+ *
+ * 只用 weather 综合接口：一次请求同拿 realtime + hourly + daily，按 1 次额度算；
+ * 拆成 realtime/daily 两个接口打就是双倍开销。缓存 15 分钟，一个点位一小时最多 4 次。
+ *
+ * 该 token 没有分钟级（minutely）权限——它属企业套餐，调用只会返回 primary，
+ * 所以本站的分钟级降水仍由和风 minutely 负责，别把「没返回 minutely 块」当故障。
+ */
+const CY_BASE = 'https://api.caiyunapp.com';
+const CY_TTL = 900;
+
+/* 彩云 weather 代码 → 本站图标/文案。没收录的一律按多云处理，别让页面挂空文案 */
+const CY_SKY = {
+  CLEAR_DAY: ['sun', '晴'], CLEAR_NIGHT: ['moon', '晴'],
+  PARTLY_CLOUDY_DAY: ['suncloud', '多云'], PARTLY_CLOUDY_NIGHT: ['mooncloud', '多云'],
+  CLOUDY: ['cloud', '阴'],
+  LIGHT_HAZE: ['fog', '轻度雾霾'], MODERATE_HAZE: ['fog', '中度雾霾'], HEAVY_HAZE: ['fog', '重度雾霾'],
+  LIGHT_RAIN: ['rain', '小雨'], MODERATE_RAIN: ['rain', '中雨'],
+  HEAVY_RAIN: ['rain', '大雨'], STORM_RAIN: ['rain', '暴雨'],
+  FOG: ['fog', '雾'],
+  LIGHT_SNOW: ['snow', '小雪'], MODERATE_SNOW: ['snow', '中雪'],
+  HEAVY_SNOW: ['snow', '大雪'], STORM_SNOW: ['snow', '暴雪'],
+  DUST: ['fog', '浮尘'], SAND: ['fog', '沙尘'], WIND: ['cloud', '大风'],
+};
+
+/* RFC3986 + 空格转 +：与彩云官方示例的 query 编码保持一致 */
+function cyEnc(v) {
+  return encodeURIComponent(String(v))
+    .replace(/[!'()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase())
+    .replace(/%20/g, '+');
+}
+function cySign(key, secret, path, query, nonce, ts) {
+  const qs = Object.keys(query).sort().map((k) => cyEnc(k) + '=' + cyEnc(query[k])).join('&');
+  const sts = ['GET', path, qs, key, nonce, String(ts)].join(':');
+  return crypto.createHmac('sha256', secret).update(sts).digest('base64')
+    .replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+/* 彩云的降水概率是 0-100 的百分比（realtime 的湿度 / 云量才是 0-1）：
+   daily/hourly 的 probability 直接给 60 这种整数。早先按 0-1 处理，
+   末日预报的 60% 被算成 6000%，页面直接露出数字，所以这里统一收口。 */
+function cyPct(v) {
+  const n = num(v);
+  if (!isFinite(n)) return null;
+  return Math.round(n <= 1 ? n * 100 : n);
+}
+
+function cyToNow(rt, serverTime) {
+  if (!rt) return null;
+  const temp = num(rt.temperature);
+  if (!isFinite(temp)) return null;
+  const sky = CY_SKY[rt.skycon] || ['cloud', '多云'];
+  const ws = rt.wind ? num(rt.wind.speed) : null;          /* 彩云风速单位 m/s */
+  const pa = rt.pressure != null ? num(rt.pressure) : null; /* 彩云气压单位 Pa，且是本站气压 */
+  const hum = rt.humidity != null ? Math.round(num(rt.humidity) * 100) : null;
+  const precipLocal = rt.precipitation && rt.precipitation.local;
+  return {
+    temp: rd(temp, 1),
+    feelsLike: rt.apparent_temperature != null ? rd(num(rt.apparent_temperature), 1) : null,
+    text: sky[1], icon: sky[0],
+    humidity: hum,
+    /* 风级沿用 OWM 那套 m/s → 蒲福级近似，跨源口径一致 */
+    windDir: rt.wind ? windDirName(rt.wind.direction) : '',
+    windScale: isFinite(ws) ? String(Math.max(0, Math.round(Math.pow(ws, 0.6) * 1.6))) : '',
+    windSpeed: isFinite(ws) ? rd(ws * 3.6, 1) : null,
+    pressure: pa == null ? null : (pa > 2000 ? Math.round(pa / 100) : Math.round(pa)),
+    vis: rt.visibility != null ? rd(num(rt.visibility), 1) : null,
+    precip: precipLocal && precipLocal.intensity != null ? rd(num(precipLocal.intensity), 2) : null,
+    cloud: rt.cloudrate != null ? Math.round(num(rt.cloudrate) * 100) : null,
+    dew: hum != null ? C.dew(temp, hum) : null,
+    obsTime: serverTime ? C.cst(serverTime * 1000).toISOString().replace('T', ' ').slice(0, 16) : '',
+    note: '本站气压',
+  };
+}
+
+function cyToDaily(d, days) {
+  if (!d || !Array.isArray(d.temperature)) return [];
+  const sky = {}, pop = {};
+  (d.skycon || []).forEach((x) => { if (x && x.date) sky[String(x.date).slice(0, 10)] = x.value; });
+  /* 优先用「全天」降水概率：用户问的是「今天下不下」，
+     白天 08-20 时那一段只在夜雨的日子会给出 0，和当天的中雨文案自相矛盾 */
+  (d.precipitation || []).forEach((x) => {
+    const k = x && x.date ? String(x.date).slice(0, 10) : '';
+    if (k && x.probability != null) pop[k] = cyPct(x.probability);
+  });
+  (d.precipitation_08h_20h || []).forEach((x) => {
+    const k = x && x.date ? String(x.date).slice(0, 10) : '';
+    if (k && pop[k] == null && x.probability != null) pop[k] = cyPct(x.probability);
+  });
+  const out = [];
+  for (const t of d.temperature) {
+    const date = String((t && t.date) || '').slice(0, 10);
+    if (!date) continue;
+    const s0 = CY_SKY[sky[date]] || ['cloud', '多云'];
+    const mx = num(t.max), mn = num(t.min);
+    if (!isFinite(mx) || !isFinite(mn)) continue;
+    out.push({
+      date, text: s0[1], icon: s0[0],
+      tempMax: rd(mx, 1), tempMin: rd(mn, 1),
+      pop: pop[date] != null ? pop[date] : null,
+    });
+  }
+  return out.slice(0, days);
+}
+
+function cyToHourly(h) {
+  if (!h || !Array.isArray(h.temperature)) return [];
+  const sky = {}, pr = {};
+  (h.skycon || []).forEach((x) => { if (x && x.datetime) sky[x.datetime] = x.value; });
+  (h.precipitation || []).forEach((x) => { if (x && x.datetime) pr[x.datetime] = x; });
+  const out = [];
+  for (const t of h.temperature) {
+    if (!t || !t.datetime) continue;
+    const tv = num(t.value);
+    if (!isFinite(tv)) continue;
+    const s0 = CY_SKY[sky[t.datetime]] || ['cloud', '多云'];
+    const p = pr[t.datetime];
+    out.push({
+      time: t.datetime, temp: rd(tv, 1), icon: s0[0], text: s0[1],
+      pop: p && p.probability != null ? cyPct(p.probability) : null,
+      precip: p && p.value != null ? rd(num(p.value), 2) : null,
+    });
+  }
+  return out;
+}
+
+/* 一次调用拿全量，返回 { now, daily, hourly, alert }；失败 null，让上层按降级链往下走 */
+async function cyWeather(lat, lon, days) {
+  const key = String(process.env.CAIYUN_KEY || '').trim();
+  const sec = String(process.env.CAIYUN_SECRET || '').trim();
+  if (!key || !sec) return null;
+  const n = Math.min(Math.max(int(days) || 7, 1), 15);
+  const la = rd(lat, 4), lo = rd(lon, 4);
+  if (!isFinite(la) || !isFinite(lo)) return null;
+  const ck = 'cywx:' + rd(lat, 2) + ',' + rd(lon, 2) + ':' + n;
+  const hit = C.cacheRead(ck);
+  if (hit) return hit.data;
+  if (!C.srcOk('caiyun')) return null;
+
+  const path = '/v2.6/' + key + '/' + lo + ',' + la + '/weather';
+  const query = { alert: 'true', dailysteps: String(n), hourlysteps: '48' };
+  const nonce = crypto.randomUUID();
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = cySign(key, sec, path, query, nonce, ts);
+  const qs = Object.keys(query).sort().map((k) => cyEnc(k) + '=' + cyEnc(query[k])).join('&');
+  let j = null;
+  try {
+    j = await C.httpJson(CY_BASE + path + '?' + qs, 4000, {
+      'x-cy-nonce': nonce,
+      'x-cy-timestamp': String(ts),
+      'x-cy-signature': sig,
+    });
+  } catch (e) { j = null; }
+  if (!j || j.status !== 'ok' || !j.result) { C.srcResult('caiyun', false); return null; }
+
+  const r = j.result;
+  const now = cyToNow(r.realtime, j.server_time);
+  if (!now) { C.srcResult('caiyun', false); return null; }
+  const out = {
+    now,
+    daily: cyToDaily(r.daily, n),
+    hourly: cyToHourly(r.hourly),
+    alert: (r.alert && Array.isArray(r.alert.content)) ? r.alert.content : [],
+  };
+  C.srcResult('caiyun', true);
+  C.cacheWrite(ck, out, CY_TTL);
+  return out;
+}
+
+async function caiyunNow(lat, lon) {
+  const b = await cyWeather(lat, lon, 7);
+  return b ? b.now : null;
+}
+
+async function caiyunDaily(lat, lon, days) {
+  const b = await cyWeather(lat, lon, days);
+  return b ? b.daily : [];
 }
 
 /* ===================== 香港天文台 HKO（开放数据，免费无 key，仅香港） =====================
@@ -1065,7 +1277,8 @@ async function nmcResolve(name) {
     const m = exact || loose;
     if (m) { v = { code: m.code, city: m.city, province: p.name }; break; }
   }
-  nmcNameCache.set(raw, { at: Date.now(), v });
+  /* 解析不到就不缓存：可能是源被关掉或临时抽风，缓存成 null 会把故障粘住 */
+  if (v) nmcNameCache.set(raw, { at: Date.now(), v });
   return v;
 }
 
@@ -1081,6 +1294,9 @@ function nmcIcon(text, isDay) {
 }
 
 async function nmcNow(name) {
+  /* 开关/熔断要放在「按名字解析站点」之前：解析本身就要打好几次列表接口，
+     而且解析失败的结果会进 30 天缓存，关闭期间的 null 会一直粘到恢复之后 */
+  if (!C.srcOk('nmc')) return null;
   const st = await nmcResolve(name);
   if (!st) return null;
   const ck = 'nmcnow:' + st.code;
@@ -1091,21 +1307,22 @@ async function nmcNow(name) {
   if (!j || j.code !== 0 || !j.data || !j.data.real) { C.srcResult('nmc', false); return null; }
   const r = j.data.real, w = r.weather || {}, wd = r.wind || {};
   const t = num(w.temperature);
-  if (!isFinite(t)) { C.srcResult('nmc', false); return null; }
+  if (!isFinite(t) || t === 9999 || t === -9999 || t < -60 || t > 60) { C.srcResult('nmc', false); return null; }
   const hum = int(w.humidity);
   const pressure = Number(w.airpressure);
-  /* 实况现象缺测（info="-"）时，取当天白天预报文案顶上，别让实况文案空白 */
+  /* 实况现象缺测（info="-" 或哨兵 9999）时，取当天白天预报文案顶上，别让实况文案空白 */
   const pd = (j.data.predict && j.data.predict.detail && j.data.predict.detail[0]) || {};
   const dayInfo = (pd.day && pd.day.weather && pd.day.weather.info) || '';
-  const text = w.info && w.info !== '-' ? w.info : dayInfo;
+  const text = w.info && w.info !== '-' && w.info !== '9999' ? w.info : dayInfo;
+  const cleanTxt = (s) => (s && s !== '9999' && s !== '-' ? String(s) : '');
   const out = {
     temp: t,
     feelsLike: num(w.feelst),
     text,
     icon: nmcIcon(text, true),
     humidity: hum || null,
-    windDir: wd.direct || '',
-    windScale: String(wd.power || '').replace(/级$/, ''),
+    windDir: cleanTxt(wd.direct),
+    windScale: String(cleanTxt(wd.power) || '').replace(/级$/, ''),
     windSpeed: wd.speed != null ? num(wd.speed) : null,
     pressure: isFinite(pressure) && pressure < 9000 ? int(pressure) : null,
     vis: null,
@@ -1122,6 +1339,7 @@ async function nmcNow(name) {
 }
 
 async function nmcDaily(name) {
+  if (!C.srcOk('nmc')) return null;
   const st = await nmcResolve(name);
   if (!st) return null;
   const ck = 'nmcday:' + st.code;
@@ -1133,18 +1351,24 @@ async function nmcDaily(name) {
     C.srcResult('nmc', false);
     return null;
   }
-  const f1 = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+  const f1 = (v) => {
+    const n = parseFloat(v);
+    /* NMC 缺测哨兵 9999/-9999/999 以及越界值一律按缺测处理 */
+    if (!Number.isFinite(n) || n === 9999 || n === -9999 || n === 999 || n < -60 || n > 60) return null;
+    return n;
+  };
+  const cleanTxt = (s) => (s && s !== '9999' && s !== '-' ? String(s) : '');
   const out = j.data.predict.detail.map((d) => {
     const day = d.day || {}, night = d.night || {};
     const dw = day.weather || {}, nw = night.weather || {};
     return {
       date: String(d.date || ''),
-      text: dw.info || nw.info || '',
+      text: cleanTxt(dw.info) || cleanTxt(nw.info),
       icon: nmcIcon(dw.info || nw.info, true),
       tempMax: f1(dw.temperature),
       tempMin: f1(nw.temperature),
-      windDir: (day.wind && day.wind.direct) || '',
-      windScale: (day.wind && day.wind.power) || '',
+      windDir: cleanTxt(day.wind && day.wind.direct),
+      windScale: cleanTxt(day.wind && day.wind.power),
     };
   }).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.tempMax !== null && d.tempMin !== null);
   if (!out.length) { C.srcResult('nmc', false); return null; }
@@ -1169,6 +1393,8 @@ function quotaLeft() {
 async function uapiIp(ip, commercial) {
   const key = String(CFG.uapi.key || '').trim();
   if (!key || !ip) return null;
+  /* 这条是直连 fetch，不经过 core 的出口闸，开关要单独认一次 */
+  if (!C.srcEnabled('uapi')) return null;
   /* commercial 按 /24 段缓存：同一个 C 段（同一片小区、同一个 NAT 出口）地理归属基本一致，
      一个段 30 天只花一次 2 积分 */
   const seg = String(ip).split('.').slice(0, 3).join('.');
@@ -1279,7 +1505,8 @@ module.exports = {
   qwAllowed, hfGet, hfKeyByGeo, hfNow, hfDaily, hfDailyN, hfHourly, hfByName, hfKeyFor,
   omHourly, omHourlyAtElev, omNow, omDaily, omAir, mbHourlyAtElev, arkChat, parseLoc,
   owmNow, owmDaily,
+  caiyunNow, caiyunDaily, cyWeather,
   nmcNow, nmcDaily,
   hkoIsHk, hkoNow, hkoDaily,
-  cnSk, cnCode, presToElev, uapiNow, uapiDaily, uapiIp,
+  cnSk, cnCode, cnSkFresh, presToElev, uapiNow, uapiDaily, uapiIp,
 };

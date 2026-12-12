@@ -146,13 +146,15 @@ function matchScenic(table, high) {
 }
 
 async function run(force) {
+  /* 中国天气网被后台关掉后整轮扫描直接停：这轮要打两千多次，白打没有意义 */
+  if (!C.srcEnabled('cnweather')) return { ok: 1, skipped: 'off', msg: '中国天气网已在后台关闭，跳过扫描' };
   const st = C.stateRead();
   const prev = st.cnScan || {};
   if (!force && prev.abortUntil && prev.abortUntil > Math.floor(Date.now() / 1000)) {
-    return { ok: 0, msg: '上一轮失败率过高，冷却中，暂不扫描' };
+    return { ok: 1, skipped: 1, msg: '上一轮失败率过高，冷却中，暂不扫描' };
   }
   if (prev.running && prev.running > Math.floor(Date.now() / 1000) - 1800) {
-    return { ok: 0, msg: '上一轮还没跑完' };
+    return { ok: 1, skipped: 1, msg: '上一轮还没跑完' };
   }
   prev.running = Math.floor(Date.now() / 1000);
   st.cnScan = Object.assign({}, prev, { running: prev.running });

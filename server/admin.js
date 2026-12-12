@@ -198,16 +198,20 @@ function srcOverview() {
   const st = C.stateRead();
   const t = Math.floor(Date.now() / 1000);
   const srcs = C.srcState ? C.srcState() : {};
-  const names = { qweather: '和风天气', huafeng: '华风爱科', openmeteo: 'Open-Meteo', owm: 'OWM', nmc: '中央气象台', hko: '香港天文台', uapi: 'UAPI（备选）' };
-  const list = Object.keys(Object.assign({ qweather: 1, huafeng: 1, openmeteo: 1, owm: 1, nmc: 1, hko: 1, uapi: 1 }, srcs)).map((k) => {
+  const names = { qweather: '和风天气', huafeng: '华风爱科', openmeteo: 'Open-Meteo', owm: 'OWM', nmc: '中央气象台', hko: '香港天文台', uapi: 'UAPI（备选）', cnweather: '中国天气网', caiyun: '彩云天气' };
+  const list = Object.keys(Object.assign({ qweather: 1, huafeng: 1, openmeteo: 1, owm: 1, nmc: 1, hko: 1, uapi: 1, cnweather: 1, caiyun: 1 }, srcs)).map((k) => {
     const o = srcs[k] || { fail: 0, cooling: false, left: 0 };
+    const on = C.srcEnabled(k);
     return {
       name: k,
       label: names[k] || k,
       fail: o.fail || 0,
       cooling: !!o.cooling,
       left: o.left || 0,
-      state: o.cooling ? 'cooling' : (o.fail > 0 ? 'degraded' : 'ok'),
+      /* 后台开关：off=被人工摘掉，offAt=摘下时间（秒） */
+      on,
+      offAt: C.srcOffAt(k),
+      state: on ? (o.cooling ? 'cooling' : (o.fail > 0 ? 'degraded' : 'ok')) : 'off',
     };
   });
   const used = (st.quota && st.quota.date === C.ymd()) ? (Number(st.quota.n) || 0) : 0;
@@ -751,6 +755,26 @@ function handle(q, req, res, json) {
       ok: 1,
       msg: cn ? `已采纳 ${scenic} → ${cn}（下一轮巡检自动复核）` : `已取消 ${scenic} 的站号覆盖`,
       map: st.scenicCnOverride,
+    });
+  }
+
+  if (act === 'srcswitch') {
+    /* 源总开关：on=1 启用 / on=0 摘掉。关掉后 srcOk() 直接返回 false，
+       后端一次请求都不会再发这个源；重新打开时顺手清掉它的熔断残留。 */
+    const name = String(q.get('src') || '').trim();
+    if (!/^[a-z][a-z0-9_]{2,19}$/.test(name)) return json(res, { ok: 0, msg: '源名不合法' }, 400);
+    const on = String(q.get('on') || '') === '1';
+    const r = C.setSrcSwitch(name, on);
+    if (!r.ok) return json(res, r, 500);
+    if (on) {
+      const st = C.stateRead();
+      if (!st.src) st.src = {};
+      st.src[name] = { fail: 0, until: 0, probe: 0 };
+      C.stateWrite(st);
+    }
+    return json(res, {
+      ok: 1,
+      msg: (on ? '已启用 ' : '已关闭 ') + name + (on ? '（熔断状态已清零）' : '（页面缓存最长 15 分钟后全部走别的源）'),
     });
   }
 

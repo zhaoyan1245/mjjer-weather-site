@@ -9,8 +9,10 @@ const path = require('path');
 const C = require('./core');
 const B = require('./bounds');
 
-let rows = null;      /* [{adcode,name,level,province,city,county,lon,lat}] */
-let trying = false;
+let rows = null;      /* [{adcode,name,level,province,city,county,lon,lat}]；null=还没加载 */
+let loaded = false;   /* 成功读完才置 true：空数组也是有效结果，不能和「没读到」混在一起 */
+let lastFail = 0;     /* 上次失败时间戳，失败后退避 30 秒再重试，避免每个请求都开 sqlite */
+const FAIL_RETRY = 30000;
 
 /* ---------- GCJ-02 → WGS-84（越过 500 米偏移，跟气象源对齐） ---------- */
 const PI = Math.PI;
@@ -48,20 +50,21 @@ function gcjToWgs(lat, lon) {
 }
 
 function load() {
-  if (rows) return rows;
-  if (trying) return rows || [];
-  trying = true;
+  if (loaded) return rows;
+  if (Date.now() - lastFail < FAIL_RETRY) return rows || [];
   try {
     const { DatabaseSync } = require('node:sqlite');
     const p = path.join(C.CFG.dataDir, 'geo.db');
-    if (!fs.existsSync(p)) return (rows = []);
+    if (!fs.existsSync(p)) { lastFail = Date.now(); return rows || []; }
     const db = new DatabaseSync(p, { readOnly: true });
     /* 三级全拿：nearest 只认县级（省市中心点会把结果拉偏），
        但 IP 定位那边要用市/县级中心点来校正 IP 库的粗略坐标，所以一起加载 */
     rows = db.prepare("SELECT adcode,name,level,province,city,county,lon,lat FROM area WHERE lon IS NOT NULL").all() || [];
     db.close();
+    loaded = true;
   } catch (e) {
-    rows = [];
+    if (!rows) rows = [];
+    lastFail = Date.now();
   }
   return rows;
 }

@@ -39,6 +39,11 @@ async function probe(force) {
   const cooling = (st.until || 0) > nowSec();
   const failing = (st.fail || 0) > 0;
 
+  /* 后台把华风关掉了：巡检也一并停，别一边说「已停用」一边每 40 分钟花额度去探它 */
+  if (!C.srcEnabled('huafeng')) {
+    return { ok: 1, skipped: 'off', msg: '华风已在后台关闭，跳过巡检' };
+  }
+
   if (!force && !cooling && !failing) {
     return { ok: 1, skipped: 'healthy', msg: '华风正常出数，无需探测' };
   }

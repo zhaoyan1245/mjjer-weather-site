@@ -44,8 +44,11 @@ const JOBS = [
   { name: 'lake-daily', label: '湖温账本日更（每天 06:10，一次补 16 天）', cron: '10 6 * * *', mod: require('./jobs/lake-daily') },
   { name: 'lake-insight', label: '湖温周报（每周一 07:30，豆包分析）', cron: '30 7 * * 1', mod: require('./jobs/lake-insight') },
   { name: 'earthdata-renew', label: 'Earthdata token 到期自检（每天 05:40，剩 21 天内自动续）', cron: '40 5 * * *', mod: require('./jobs/earthdata-renew') },
-  /* 清单扫完前每 10 分钟推一批（110 条约 6 分钟），扫完自动空转不请求 */
-  { name: 'elev-scan', label: '山名景区海拔量级筛查（10 分钟一批，结果落 /data）', cron: '*/10 * * * *', mod: require('./jobs/elev-scan') },
+  /* 每小时一批、每批 2 条（81 坐标/条）：库已基本扫完，只是接 scenic-import 的零星新增。
+     以前每 10 分钟 190 条 ≈ 1.5 万坐标/轮，是 Open-Meteo 额度被打空的主因。 */
+  { name: 'elev-scan', label: '山名景区海拔量级筛查（每小时一批，结果落 /data）', cron: '7 * * * *', mod: require('./jobs/elev-scan') },
+  /* 23 分跑，与 cn-probe(7/47)、elev-scan(7) 错开；一小时一采，一天 24 个样本够算日极值 */
+  { name: 'peak-log', label: '山顶站实况采样（账本的山头真值）', cron: '23 * * * *', mod: require('./jobs/peak-log') },
   { name: 'tier-check', label: '三档海拔回归（每天 07:20，点档后 summit 必须恒定）', cron: '20 7 * * *', mod: require('./jobs/tier-check') },
 ];
 
@@ -143,8 +146,12 @@ async function fire(job, manual) {
   let msg = '';
   let ok = true;
   try {
-    const r = await Promise.resolve(job.mod.run());
+    const r = await Promise.resolve(job.mod.run(manual ? { force: true } : undefined));
     if (r === null || r === undefined) { running[job.name] = 0; return { ok: true, msg: '空转' }; }
+    /* 任务自己用 { ok: 0 } 明确表示失败（站号丢失、回归异常），不能只看有没有抛异常：
+       以前 try/catch 跑通就记成功，后台把 cn-scan 中止、hf-probe 探测失败都显示成绿的。
+       想表达「正常跳过」的任务用 { ok: 1, skipped: 1 }。 */
+    if (r && typeof r === 'object' && (r.ok === 0 || r.ok === false)) ok = false;
     /* 任务返回对象时取 msg 字段，否则日志里会出现 [object Object] */
     msg = typeof r === 'object' && r !== null ? String(r.msg || JSON.stringify(r).slice(0, 200)) : String(r);
     log.line(job.name, (manual ? 'MANUAL ' : '') + msg + ` (${Date.now() - t0}ms)`);

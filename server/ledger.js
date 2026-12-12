@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const C = require('./core');
 const P = require('./providers');
+/* 山顶站实况采样：给山头提供「实测极值」基准，替代 9km 再分析 */
+const PL = require('./jobs/peak-log');
 
 const FILE = path.join(C.CACHE_DIR, 'ledger.json');
 const KEEP_DAYS = 45;
@@ -36,7 +38,7 @@ const PLACES = [
    UApiPro 有日级预报但没有景区点位——只有城市能查，山头那一列会一直是空的；
    中央气象台 NMC 同样只解析城市站点、无景区点位。
    所以山顶点位只跟和风 / Open-Meteo 记，避免拿市区预报去评山上的准确率。 */
-const SRCS = ['qw', 'om', 'uapi', 'nmc'];
+const SRCS = ['qw', 'om', 'caiyun', 'uapi', 'nmc'];
 
 function load() {
   try {
@@ -113,20 +115,35 @@ function pickDay(list, date) {
 async function collect(place, today) {
   const row = {};
 
-  try {
-    const qw = await P.qwDaily(`${place.lon.toFixed(2)},${place.lat.toFixed(2)}`);
-    const v = pickDay(qw, today);
-    if (v) row.qw = v;
-  } catch (e) {}
+  /* 后台关掉的源不再取数：账本上一格空白，比记一串「关掉后才有的失败」干净 */
+  if (C.srcEnabled('qweather')) {
+    try {
+      const qw = await P.qwDaily(`${place.lon.toFixed(2)},${place.lat.toFixed(2)}`);
+      const v = pickDay(qw, today);
+      if (v) row.qw = v;
+    } catch (e) {}
+  }
 
-  try {
-    const om = await omDaily(place.lat, place.lon);
-    const v = om && om[today];
-    if (v && isFinite(v.tmax) && isFinite(v.tmin)) row.om = v;
-  } catch (e) {}
+  if (C.srcEnabled('openmeteo')) {
+    try {
+      const om = await omDaily(place.lat, place.lon);
+      const v = om && om[today];
+      if (v && isFinite(v.tmax) && isFinite(v.tmin)) row.om = v;
+    } catch (e) {}
+  }
+
+  /* 彩云天气：格点 + 雷达同化，城市和山头都能按坐标取，
+     所以它是账本里少数能同时覆盖两类点位的源 */
+  if (C.srcEnabled('caiyun')) {
+    try {
+      const cy = await P.caiyunDaily(place.lat, place.lon, 7);
+      const v = pickDay(cy, today);
+      if (v) row.caiyun = v;
+    } catch (e) {}
+  }
 
   /* UApiPro：只认城市 adcode，山顶点位没有对应记录，直接跳过 */
-  if (place.ua) {
+  if (place.ua && C.srcEnabled('uapi')) {
     try {
       const ua = await P.uapiDaily('', place.ua);
       const v = pickDay(ua, today);
@@ -135,7 +152,7 @@ async function collect(place, today) {
   }
 
   /* 中央气象台 NMC：按城市名解析站点，只有城市、无景区点位，山头跳过 */
-  if (!place.scenic) {
+  if (!place.scenic && C.srcEnabled('nmc')) {
     try {
       const nm = await P.nmcDaily(place.key);
       const v = pickDay(nm, today);
@@ -161,15 +178,37 @@ async function settle(o, today) {
     });
     if (!need.length) continue;
 
+    /* 山头优先用山顶站实测极值当基准：OM 的 9km 网格对孤峰系统性偏冷
+       （黄山光明顶实测 −0.2℃ vs 站点 4.4℃），拿它评彩云会把最准的源记成最差。
+       城市点位没有站，照旧用再分析；站点样本不足（< MIN_N）时回落 OM。
+       只有在「这一批里没有任何一天缺站点真值」时，才不请求 OM。 */
+    const obsMap = {};
+    let needOm = false;
+    for (const d of need) {
+      const so = place.scenic ? PL.obsOf(d, place.key) : null;
+      if (so) obsMap[d] = so;
+      else needOm = true;
+    }
+
     let om = null;
-    try { om = await omDaily(place.lat, place.lon); } catch (e) { om = null; }
-    if (!om) continue;
+    if (needOm) {
+      /* 再分析是本轮还需要的基准，被后台关掉就整段跳过，不做「自我对账」 */
+      if (!C.srcEnabled('openmeteo')) continue;
+      try { om = await omDaily(place.lat, place.lon); } catch (e) { om = null; }
+      if (!om) continue;
+    }
 
     for (const d of need) {
       const rec = o.days[d][place.key];
-      const v = om[d];
-      if (!v || !isFinite(v.tmax) || !isFinite(v.tmin)) continue;
-      const obs = v;
+      let obs = null, obsSrc = 'station';
+      if (obsMap[d]) {
+        obs = { tmax: obsMap[d].tmax, tmin: obsMap[d].tmin };
+      } else {
+        const v = om && om[d];
+        if (!v || !isFinite(v.tmax) || !isFinite(v.tmin)) continue;
+        obs = v;
+        obsSrc = 'om';
+      }
       /* 趋势按天落一行：[命中数, 总数]，只存聚合值，
          一天一个源两个数字，90 天也就三四十 KB，不会把文件撑大 */
       const tr = o.trend || (o.trend = {});
@@ -187,12 +226,16 @@ async function settle(o, today) {
         st.eMax += dMax;
         st.eMin += dMin;
         st.last = d;
+        /* 这一格是用站点实测还是再分析基准算出来的，分开存，看板上能看出可信度 */
+        if (obsSrc === 'station') st.stn = (st.stn || 0) + 1;
+        else st.omn = (st.omn || 0) + 1;
         const c = cell[s] || (cell[s] = [0, 0]);
         c[1] += 1;
         if (ok) c[0] += 1;
       }
       rec.settled = true;
       rec.obs = obs;
+      rec.obsSrc = obsSrc;
       changed++;
     }
   }
@@ -276,6 +319,10 @@ function report() {
         maeMax: st.n ? Math.round((st.eMax / st.n) * 10) / 10 : null,
         maeMin: st.n ? Math.round((st.eMin / st.n) * 10) / 10 : null,
         last: st.last || '',
+        /* 基准来源：山头自 2026-12-12 起用山顶站实测极值，城市仍是再分析。
+           两者混在一起算 MAE 会让前后不可比，所以把次数透出去让看板标明。 */
+        stn: st.stn || 0,
+        omn: st.omn || 0,
       };
     }
     let best = '', bestAcc = null;
@@ -310,7 +357,8 @@ function report() {
     trend,
     total,
     updated: o.updated || 0,
-    basis: 'Open-Meteo 再分析实况',
+    /* 基准不再只有一种：山头用山顶站实测极值，城市仍用再分析 */
+    basis: '城市＝Open-Meteo 再分析；山头＝山顶站当日实测极值（每小时采样，样本≥8 才采用，样本不足回落再分析）',
     rule: '当天最高温、最低温误差都在 ±2℃ 以内算报对',
   };
 }

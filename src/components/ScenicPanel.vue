@@ -74,6 +74,22 @@ const fuseNote = computed(() => {
     }
     return `中国天气网${c} ${st}℃（站 ${f.stElev} m）→ 折算本站 ${ref.toFixed(1)}℃ · 本站 ${mine}℃`
   }
+  if (m === 'cn-foot') {
+    /* 山脚档：站点实测 + 双站/季节梯度，再把彩云同点位值摆出来。
+       以前这一档没有分支，会掉到最后的「按海拔换算」，等于把实测说成了推算。 */
+    const f = n.elevFuse || {}
+    const st = f.stTemp != null ? Number(f.stTemp).toFixed(1) : null
+    const site = f.footStation || '山脚站'
+    const grad = f.grad != null ? Number(f.grad) : null
+    const gs = f.gradSrc === 'pair' ? '当天双站实测' : '季节表'
+    let t = st == null ? `中国天气网${site}站（山脚实测）` : `中国天气网${site}站 ${st}℃`
+    if (grad != null) t += ` · 梯度 ${grad}℃/100m（${gs}）`
+    if (f.cyGap != null) {
+      const cy = (f.cand || []).find((c) => c.k === 'cy')
+      if (cy) t += ` · 彩云 ${Number(cy.v).toFixed(1)}℃（差 ${f.cyGap}℃）`
+    }
+    return t
+  }
   if (m === 'station') return '华风山上点位实测 + 分层直减（夜间含冷池修正）'
   if (m === 'delta') return '按实测落差做增量订正'
   if (m === 'fuse-ai') return n.elevNote ? '多源分歧较大，AI 复核：' + n.elevNote : '多源分歧较大，已做 AI 复核'

@@ -57,7 +57,11 @@ function clearBlock(ip) {
 
 function ipOf(req) {
   const h = req.headers;
-  const raw = h['cf-connecting-ip'] || h['x-real-ip'] || h['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '';
+  /* 身份只认 OpenResty 用 $remote_addr 覆盖写入的 X-Real-IP，再退 socket 对端。
+     cf-connecting-ip 与 x-forwarded-for 都是客户端可自带、源站不清洗的头：
+     本站 DNS 直连 VPS（未过 Cloudflare 代理），把它当身份等于换一个伪造 IP 就是新访客，
+     限流与通行证全部作废。将来真上 CF，应在 OpenResty 里显式覆盖该头再放开。 */
+  const raw = h['x-real-ip'] || (req.socket && req.socket.remoteAddress) || '';
   let s = String(raw).split(',')[0].trim() || '0.0.0.0';
   /* Node 在双栈 socket 上给的是 ::ffff:172.19.0.1 这种映射地址，不剥掉会被当成公网 IP */
   if (/^::ffff:/i.test(s)) s = s.slice(7);

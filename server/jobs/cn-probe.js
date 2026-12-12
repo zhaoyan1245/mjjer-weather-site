@@ -46,8 +46,12 @@ function stations() {
   return out;
 }
 
-async function run(force) {
+async function run(opts) {
+  /* 手动触发时调度器传 { force: true }：跳过 8 分钟内存缓存，探真实上游 */
+  const force = !!(opts === true || (opts && opts.force === true));
   const t0 = Date.now();
+  /* 中国天气网被后台关掉后，巡检也停：它探的是同一批站号，留着只会白打请求 */
+  if (!C.srcEnabled('cnweather')) return { ok: 1, skipped: 'off', msg: '中国天气网已在后台关闭，跳过巡检' };
   const list = stations();
   if (!list.length) {
     const s = C.stateRead();
@@ -63,6 +67,10 @@ async function run(force) {
       const d = force ? await P.cnSkFresh(st.cn) : await P.cnSk(st.cn);
       if (!d) {
         one.msg = '无返回（站号失效或被拦）';
+      } else if (d.stale) {
+        /* 抓取失败时 cnSk 会把过期缓存带 stale:true 返回——
+           以前只判「是不是对象」，于是断更的站永远显示可用，这条巡检等于白跑 */
+        one.msg = '抓取失败，只剩过期缓存（站号可能已下架或被拦）';
       } else if (!isFinite(Number(d.temp))) {
         one.msg = '返回里没有气温字段';
       } else {

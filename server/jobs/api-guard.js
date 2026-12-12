@@ -5,6 +5,7 @@
 */
 const U = require('../usage');
 const M = require('../mail');
+const C = require('../core');
 
 /* 后台链接前缀：取部署者配的 SITE_BASE，没配就不带域名，只给相对路径提示 */
 const SITE = (process.env.SITE_BASE || '').replace(/\/+$/, '');
@@ -38,6 +39,8 @@ module.exports = {
 
     for (const s of rep.list) {
       if (!s.quota) continue;
+      /* 后台已关掉的源不再告警：关掉就是为了不再用它，还发「额度快满」纯属噪音 */
+      if (!C.srcEnabled(s.key)) continue;
       const pct = s.pct || 0;
       const overAbs = s.left != null && s.quota > 0 && s.left <= Math.max(5, Math.round(s.quota * 0.05));
       if (pct < th && !overAbs) continue;

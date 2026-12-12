@@ -45,10 +45,14 @@ async function build(s) {
     loc: s.loc, lat: s.lat, lon: s.lon, ck: s.loc,
     hf: s.hf || '', name: s.name || '', scenic: s.scenic === '1',
   };
-  if (s.scenic === '1' && Number(s.elev) > 0) {
+  if (Number(s.elev) > 0) {
     pl.elev = Number(s.elev);
-    pl.baseElev = Number(s.baseElev) || Number(s.elev);
+    if (Number(s.baseElev) > 0) pl.baseElev = Number(s.baseElev);
   }
+  if (Number(s.tableElev) > 0) pl.tableElev = Number(s.tableElev);
+  if (s.cn) pl.cn = s.cn;
+  if (s.foot) pl.foot = s.foot;
+  if (s.scenicName) pl.scenicName = s.scenicName;
 
   const bd = await W.bundle(pl);
   if (!bd || String(bd.code) !== '200') return null;

@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const C = require('../core');
+const U = require('../usage');
 
 const FILE = () => path.join(C.CFG.dataDir, 'elev-scan.json');
 /* 间隔按数据源定：Open-Meteo 要 1.6s，OpenTopoData 公开实例限 1 次/秒（1100ms 够）；
@@ -90,6 +91,9 @@ function stats(nums, src) {
 async function fromOpenMeteo(pts) {
   const url = 'https://api.open-meteo.com/v1/elevation?latitude='
     + pts.map((p) => p[0]).join(',') + '&longitude=' + pts.map((p) => p[1]).join(',');
+  /* Open-Meteo 免费档按「坐标数」计费，不按请求数：一次 81 点的批量请求在平台侧
+     就是 81 次消耗。以前这里走裸 fetch、完全没记账，看板上看不见这一块。 */
+  U.bump(url, pts.length);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
@@ -113,6 +117,7 @@ async function fromOpenMeteo(pts) {
 async function fromSRTM(pts) {
   const loc = pts.map((p) => p[0] + ',' + p[1]).join('|');
   const url = 'https://api.opentopodata.org/v1/srtm30m?locations=' + encodeURIComponent(loc);
+  U.bump(url, pts.length);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(url, { headers: { 'user-agent': 'wx-elevscan/1.0' } });
@@ -186,11 +191,14 @@ async function rescueBox(lat, lon, elev) {
   return g;
 }
 
-/* limit：本次处理多少条；返回进度和解出的可疑项 */
+/* limit：本次处理多少条；返回进度和解出的可疑项
+   一条 = 81 个高程坐标。Open-Meteo 免费档 1 万 locations/天，还要给全国格点
+   （nation.js 589 点 × 6 轮 ≈ 3500）和业务兜底留余量，所以默认只推 2 条/轮：
+   每小时 48 条 = 3888 坐标/天。库已基本扫完，这里只是给 scenic-import 补录的零星新增用。 */
 async function run(opts = {}) {
-  const limit = Math.max(1, Math.min(200, Number(opts.limit) || 190));
+  const limit = Math.max(1, Math.min(20, Number(opts.limit) || 2));
   const all = candidates();
-  if (!all.length) return { ok: 0, msg: '没有候选景区' };
+  if (!all.length) return { ok: 1, skipped: 1, msg: '没有候选景区' };
 
   const st = readState();
 

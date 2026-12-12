@@ -294,33 +294,66 @@ async function aiRegime(pl, bd, drop) {
 /* ================= 以下为原有能力的搬迁 ================= */
 
 /* 景区逐小时整体平移：拿按目标海拔重算的 OM 当基准，保留国内源的时间形态 */
-async function elevShift(pl, lists) {
-  if (!pl || !pl.scenic || !(Number(pl.elev) > 0)) return 0;
-  const ck = `elevshift2:${rd(pl.lat, 3)},${rd(pl.lon, 3)},${int(pl.elev)}`;
+/* 景点口径的逐小时平移量，分源返回：和风、华风各自对齐到「景点点位值」。
+   锚点优先级：彩云逐小时（带 DEM 订正）> Mapbox / Open-Meteo 按海拔重算。
+   为什么必须分源：华风在黄山的点位是「黄山区」城区站（2332458），给 10℃；和风网格 8℃；
+   彩云山顶 5.2℃。两个源用同一个平移量，会把华风城区值抬到 16℃ 这种离谱数字。
+   为什么锚点先取彩云：OM 9km 网格对孤峰系统性偏冷，黄山光明顶按 1860 m 重算只有 −0.2℃，
+   而彩云给 5.1℃、山顶站实测 4.4℃——用 OM 当锚点会让整条曲线从 −0.2℃ 起步、和实况打架。 */
+async function elevShiftPair(pl, qwList, hfList) {
+  if (!pl || !pl.scenic || !(Number(pl.elev) > 0)) return { qw: 0, hf: 0, anchor: '' };
+  const ck = `elevshift3:${rd(pl.lat, 3)},${rd(pl.lon, 3)},${int(pl.elev)}`;
   const hit = C.cacheRead(ck);
-  if (hit && typeof hit.data === 'number') return hit.data;
-  if (!lists || !lists.length) return 0;
+  if (hit && hit.data && typeof hit.data === 'object' && hit.data.anchor !== undefined) return hit.data;
+  if (!qwList && !hfList) return { qw: 0, hf: 0, anchor: '' };
 
-  let a = null;
-  try { a = await P.mbHourlyAtElev(pl.lat, pl.lon, pl.elev); } catch (e) { a = null; }
-  if (!a) a = await omHourlyAtElev(pl.lat, pl.lon, pl.elev);
-  const am = a && a.map;
-  if (!am) return 0;
-
-  let n = 0, sum = 0;
-  for (const list of lists) {
-    if (!list) continue;
-    for (const h of list) {
-      if (!h || h.temp == null || !h.key) continue;
-      const v = am[h.key.substr(5, 5) + 'T' + h.key.substr(11, 2)];
-      if (v == null) continue;
-      sum += v - h.temp; n++;
+  let am = null, anchor = '', keyOf = null;
+  if (C.srcOk('caiyun')) {
+    const cy = await P.cyWeather(pl.lat, pl.lon, 7).catch(() => null);
+    if (cy && Array.isArray(cy.hourly) && cy.hourly.length) {
+      am = {};
+      for (const h of cy.hourly) {
+        if (!h || h.temp == null || !h.time) continue;
+        /* 彩云 datetime 形如 2026-12-12T11:00+08:00，统一成 2026-12-12 11 */
+        am[String(h.time).substr(0, 10) + ' ' + String(h.time).substr(11, 2)] = num(h.temp);
+      }
+      anchor = 'caiyun';
+      keyOf = (k) => String(k).substr(0, 10) + ' ' + String(k).substr(11, 2);
     }
   }
-  let sh = n >= 6 ? rd(sum / n, 1) : 0;
-  if (Math.abs(sh) < 1.5) sh = 0;
-  C.cacheWrite(ck, sh, 900);
-  return sh;
+  if (!am) {
+    let a = null;
+    try { a = await P.mbHourlyAtElev(pl.lat, pl.lon, pl.elev); } catch (e) { a = null; }
+    if (!a) a = await omHourlyAtElev(pl.lat, pl.lon, pl.elev);
+    am = a && a.map;
+    anchor = 'om';
+    /* OM 的键没有年份（MM-DDT HH），沿用原来的匹配口径 */
+    keyOf = (k) => String(k).substr(5, 5) + 'T' + String(k).substr(11, 2);
+  }
+  if (!am) return { qw: 0, hf: 0, anchor: '' };
+
+  const calc = (list) => {
+    if (!list) return 0;
+    let n = 0, sum = 0;
+    for (const h of list) {
+      if (!h || h.temp == null || !h.key) continue;
+      const v = am[keyOf(h.key)];
+      if (v == null || !isFinite(v)) continue;
+      sum += v - h.temp; n++;
+    }
+    let sh = n >= 6 ? rd(sum / n, 1) : 0;
+    if (Math.abs(sh) < 1.5) sh = 0;
+    return sh;
+  };
+  const out = { qw: calc(qwList), hf: calc(hfList), anchor };
+  C.cacheWrite(ck, out, 900);
+  return out;
+}
+
+/* 旧接口：只要和风口径的位移（hourly() 的和风 24 小时曲线走这条） */
+async function elevShift(pl, lists) {
+  const p = await elevShiftPair(pl, lists ? lists[0] : null, lists ? lists[1] : null);
+  return p.qw;
 }
 
 async function elevDayShift(pl, lists) {
@@ -506,6 +539,26 @@ async function apply(pl, bd, source) {
       && stElevRaw <= target + 200 && stElevRaw >= target - 900;
     if (st && isFinite(num(st.temp)) && usable) {
       const stElev = stElevRaw;
+      /* 彩云在场时口径以彩云为准：彩云是目标坐标的 DEM 订正值，曲线与 24 小时条都直接采信它。
+         站点实测只作对照挂进 cand——否则同一次访问会出现「主卡 3.7 / 曲线 4.3 / 逐小时 5.0」
+         三个数（实测 12-12 11:10 黄山光明顶），用户看到的是同一页面自相矛盾。
+         这不是否定中国天气网：它仍是 cand 里可对照的那一份，note 里也写明。 */
+      if (source === 'caiyun') {
+        const gapCn = rd(cur - st.temp, 1);
+        bd.now.elevFuse = {
+          mode: 'caiyun',
+          cand: [{ k: 'cy', v: rd(cur, 1) }, { k: 'cn', v: rd(st.temp, 1) }],
+          spread: Math.abs(gapCn),
+          pick: rd(cur, 1), why: '', bias: null, biasN: 0,
+          cnTemp: rd(st.temp, 1), cnElev: stElev, cnCity: st.city || '', cnTime: st.time || '',
+          cnStale: !!st.stale,
+        };
+        return applyDelta(bd, 0, target, target, {
+          regime: 'caiyun',
+          note: `彩云天气已按地形订正到 ${Math.round(target)} m，直接采信`
+            + `；对照中国天气网${st.city || '景区站'} ${rd(st.temp, 1)}℃（站点 ${Math.round(stElev)} m）`,
+        });
+      }
       const peakMode = Math.abs(stElev - target) <= 600;
       /* 死区原来 150m：黄山山顶站 1760m，山腰档 1690m 只差 70m 就被判成 0，
          于是「山顶 1.6℃ / 山腰 1.6℃」点了没反应，看着像按钮坏了。
@@ -563,13 +616,28 @@ async function apply(pl, bd, source) {
         }
         if (g == null) g = (LAPSE[seasonOf(new Date())].mid || 0.0056);
         const tTarget = num(fs2.temp) - g * (target - fe);
-        const k = clampByElev(tTarget - cur, fe, target);
+        /* 目标海拔与站址几乎重合时直接采信实测：0 高差会被 clampByElev 的
+           ±(span*0.0095+1) 限到 2℃，等于「标了实测、值没改」（衡山 100m 踩到过：
+           站点 7.6℃、彩云 12.5℃，clamp 只让降到 10.5）。差 8℃ 以上视为站点毛刺，仍走限幅。 */
+        const gapRaw = num(fs2.temp) - cur;
+        const k = Math.abs(target - fe) <= 30 && Math.abs(gapRaw) <= 8
+          ? gapRaw
+          : clampByElev(tTarget - cur, fe, target);
+        /* 彩云同点位值挂进 cand 做对照：山脚以站点实测为准，但用户有权知道
+           另一家给了多少。衡山现场两者差 4.9℃（站点 7.6 / 彩云 12.5），
+           只显示一个数字会让人以为天下无异议。 */
+        const cyV = source === 'caiyun' && cur != null && isFinite(cur) ? rd(cur, 1) : null;
+        const gapCy = cyV == null ? 0 : rd(Math.abs(cyV - tTarget), 1);
         bd.now.elevFuse = {
           mode: 'cn-foot', footStation: fcfg.name || fs2.city || '山脚站',
           stTemp: num(fs2.temp), stElev: fe, stTime: fs2.time,
           grad: +(g * 100).toFixed(2), gradSrc: src,
-          cand: [{ k: 'cn-foot', v: rd(tTarget, 1) }], spread: 0, pick: rd(tTarget, 1),
+          cand: cyV == null
+            ? [{ k: 'cn-foot', v: rd(tTarget, 1) }]
+            : [{ k: 'cn-foot', v: rd(tTarget, 1) }, { k: 'cy', v: cyV }],
+          spread: gapCy, pick: rd(tTarget, 1),
           why: '', bias: null, biasN: 0, stale: !!fs2.stale,
+          cyGap: cyV == null ? null : gapCy,
         };
         return applyDelta(bd, k, target, fe, {
           regime: 'cn-foot',
@@ -577,7 +645,8 @@ async function apply(pl, bd, source) {
             + (src === 'pair'
               /* 只有真的用了两站差值才敢说「实时」；否则是季节表，措辞必须区分 */
               ? `，按山顶站与山脚站实测算的梯度 ${(g * 100).toFixed(2)}℃/100m 推到 ${Math.round(target)} m`
-              : `，按季节梯度 ${(g * 100).toFixed(2)}℃/100m 推到 ${Math.round(target)} m（山顶站缺测，无法算当天梯度）`),
+              : `，按季节梯度 ${(g * 100).toFixed(2)}℃/100m 推到 ${Math.round(target)} m（山顶站缺测，无法算当天梯度）`)
+            + (cyV == null ? '' : `；彩云同点位 ${cyV}℃（差 ${gapCy}℃，以站点实测为准）`),
         });
       }
     }
@@ -612,6 +681,31 @@ async function apply(pl, bd, source) {
     }
     /* grid：继续走路线 B 取山脚格点，只把判定结果挂上去，便于后台看为什么这么选 */
     bd._footNote = d;
+  }
+
+  /* ---------- 路线 C：彩云天气（点位值已含地形订正）----------
+   * 彩云的格点是用 DEM 订正过的「该坐标温度」，不是山脚值。实测 12-12 10:00 黄山光明顶
+   * （118.171,30.129，1860 m）：彩云 5.1℃ / 中国天气网山顶站 4.4℃ / 和风城市网格 8.0℃ /
+   * OM 按 1860 m 重算 −0.2℃。若沿用路线 B 的「网格值 + 直减」，会把 5.1℃ 再减 8℃ 报成
+   * −0.2℃，比不订正还糟（旧实现实测就是这个结果）。
+   * 所以彩云直接采信，只把 OM 目标海拔重算的值挂进 elevFuse 供后台对照：两者分歧大也以
+   * 彩云为准——OM 9km 网格对孤峰系统性偏冷，这一点路线 B 的注释里已经确认过。 */
+  if (source === 'caiyun') {
+    const omV = om && isFinite(num(om.temp)) ? num(om.temp) : null;
+    const gap = omV == null ? null : rd(cur - omV, 1);
+    bd.now.elevFuse = {
+      mode: 'caiyun',
+      cand: omV == null ? [] : [{ k: 'cy', v: rd(cur, 1) }, { k: 'om', v: rd(omV, 1) }],
+      spread: gap == null ? 0 : Math.abs(gap),
+      pick: rd(cur, 1), why: '', bias: null, biasN: 0, omGap: gap,
+    };
+    return applyDelta(bd, 0, target, target, {
+      regime: 'caiyun',
+      note: `彩云天气已按地形订正到 ${Math.round(target)} m，直接采信`
+        + (gap != null && Math.abs(gap) >= 3
+          ? `；模式按海拔重算为 ${rd(omV, 1)}℃（差 ${Math.abs(gap)}℃，孤峰偏冷不采信）`
+          : ''),
+    });
   }
 
   /* ---------- 路线 A：华风景区点位（山上站）---------- */
@@ -697,6 +791,6 @@ async function apply(pl, bd, source) {
 
 module.exports = {
   apply, lapseDrop, lapseRateTable: LAPSE, seasonOf, clampByElev, elevDelta, ELEV_CLAMP,
-  applyElev, applyDelta, elevShift, elevDayShift, omAtElev, omHourlyAtElev, aiRegime,
+  applyElev, applyDelta, elevShift, elevShiftPair, elevDayShift, omAtElev, omHourlyAtElev, aiRegime,
   saveBias, loadBias, saveStBias, loadStBias, aiPick, calibAll,
 };

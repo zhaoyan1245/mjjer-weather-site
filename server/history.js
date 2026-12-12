@@ -42,7 +42,7 @@ function windowOf(now) {
   const pm = m === 0 ? 12 : m, py = m === 0 ? y - 1 : y;
   const last = new Date(Date.UTC(py, pm, 0)).getUTCDate();
   return {
-    year: y,
+    year: py,
     from: `${py}-${pad(pm)}-01`,
     to: `${py}-${pad(pm)}-${pad(last)}`,
     label: `${pm} 月 1–${last} 日`,

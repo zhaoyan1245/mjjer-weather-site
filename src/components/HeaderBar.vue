@@ -30,10 +30,13 @@ const props = defineProps({
 })
 defineEmits(['toggle-search', 'locate', 'update:keyword', 'search-input', 'pick', 'clear', 'back', 'home', 'about', 'mail', 'compare', 'share', 'nation', 'pick-recent', 'remove-recent', 'clear-recent'])
 
-/* 顶部并排展示的天气源名；区县站兜底时附短后缀，缓存状态由离线文案另行说明 */
+/* 顶部并排展示的天气源名；区县站兜底时附短后缀，缓存状态由离线文案另行说明。
+   彩云不标「区县站」：它给的是格点/点位值（景区点位带 DEM 订正），标成区县站
+   会让人以为数据来自山下城区。 */
 const srcName = computed(() => {
   const label = props.srcLabel || '和风天气'
-  return props.scenicFallback ? label + '（区县站）' : label
+  const cityStation = label.indexOf('彩云') < 0
+  return props.scenicFallback && cityStation ? label + '（区县站）' : label
 })
 </script>
 

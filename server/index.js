@@ -335,6 +335,27 @@ async function handleApi(req, res, q, rawQS) {
     );
     if (!pl) return json(res, { code: '400', msg: '地点参数不合法' }, 400);
 
+    /* body 里的 elev/scenic/name 也要落进 pl：parseLocE 只读 query，
+       只看 query 时订阅链路拿不到海拔与景区名，高差订正等于没生效。 */
+    const bodyScenic = String(f.get('scenic') || pick(q, 'scenic') || '');
+    const bodyName = String(f.get('name') || pick(q, 'name') || '');
+    const bodyElev = parseInt(f.get('elev') || '0', 10) || 0;
+    if (bodyElev > 0) pl.elev = bodyElev;
+    if (bodyScenic && bodyScenic !== '0') {
+      pl.scenic = true;
+      if (bodyScenic !== '1' && !pl.scenicName) {
+        pl.scenicName = bodyScenic;
+        const b = scenicBaseElev(bodyScenic);
+        if (b > 0) pl.tableElev = b;
+        pl.cn = S.scenicCn(bodyScenic) || '';
+      }
+    }
+    if (pl.scenic && !pl.foot) {
+      const nm = pl.scenicName || bodyName || pl.name || '';
+      const ft = S.scenicFoot ? S.scenicFoot(nm) : null;
+      if (ft && Number(ft.elev) > 0) pl.foot = { name: ft.name || '山脚', elev: Number(ft.elev) };
+    }
+
     const opt = {
       alert: String(f.get('alert') || '1') !== '0',
       warn: String(f.get('warn') || '1') !== '0',
@@ -710,7 +731,10 @@ async function handleApi(req, res, q, rawQS) {
   if (isScenic && !(elevQ > 0) && tableElev > 0) elevQ = tableElev;
   const resv = await W.bundle({
     loc, lat, lon, hf: hfKey,
-    ck: loc + (hfKey ? '|' + hfKey : '') + (elevQ > 0 ? ':' + elevQ : '') + (baseElev ? 'b' + baseElev : ''),
+    /* 缓存键必须带「是不是景区」这一维：同一坐标（2 位小数 ≈1km）的城市请求与景区请求
+       走的是两条口径（景区走彩云点位/山脚档，城市走华风网格），共用一个键会互相串值。
+       baseElev 目前恒为 0（仍保留位，等它真有值时不至于丢维度） */
+    ck: loc + (hfKey ? '|' + hfKey : '') + (elevQ > 0 ? ':' + elevQ : '') + (baseElev ? 'b' + baseElev : '') + (isScenic ? 's' : ''),
     name: pick(q, 'name') || undefined,
     scenic: isScenic,
     scenicName: isScenic && scenicQ !== '1' ? scenicQ : '',

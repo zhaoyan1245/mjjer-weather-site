@@ -9,6 +9,7 @@ const { CFG, rd, num, int, md5, ymd } = C;
 /* 景区温度三件套（逐小时平移 / 逐日平移 / 海拔重算）已迁到 scenic-temp.js，
    那里用分层直减率 + 豆包地形判别，比原来固定 0.65℃/100m 更贴近山地实况 */
 const elevShift = ST.elevShift;
+const elevShiftPair = ST.elevShiftPair;
 const elevDayShift = ST.elevDayShift;
 /* hfGridShift() 用它给「华风与和风的逐日落差」封顶。
    这个常量以前只写在 scenic.js 里（模块私有、也没导出），这边直接引用，
@@ -18,7 +19,8 @@ const ELEV_CLAMP = ST.ELEV_CLAMP;
 
 /* ---------- 双源逐小时曲线 ---------- */
 async function curve(pl) {
-  const ck = 'curve:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
+  /* v2(12-12)：平移量改成分源、锚点优先彩云，键必须换，否则会读到旧口径的曲线 */
+  const ck = 'curve2:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
   const hit = C.cacheRead(ck);
   if (hit) return hit.data;
 
@@ -30,21 +32,41 @@ async function curve(pl) {
   const hf = hfKey ? await P.hfHourly(hfKey.key) : null;
   if (!qw && !hf) return null;
 
-  const shift = await elevShift(pl, [qw, hf]);
-  const nz = (v) => (v == null ? null : (shift ? rd(v + shift, 1) : v));
+  /* 分源平移：和风是山脚网格、华风是城区点位（黄山＝黄山区 2332458），
+     各按自己的落差对齐到景点口径，不能共用一个数 */
+  const sh = await elevShiftPair(pl, qw, hf);
+  const nzQ = (v) => (v == null ? null : (sh.qw ? rd(v + sh.qw, 1) : v));
+  const nzH = (v) => (v == null ? null : (sh.hf ? rd(v + sh.hf, 1) : v));
 
   const src = qw || hf;
   const hfMap = {};
   if (hf) for (const h of hf) hfMap[h.key] = h;
 
+  /* 彩云逐小时：景区场景直接作为主曲线源。它的点位值带 DEM 订正，和实况同一个口径
+     （黄山光明顶 5.1℃），而和风是山脚网格、华风是城区点位，平移只能对形状做近似。
+     缓存与 bundle 同键（cywx:lat,lon:7），命中即零额度。 */
+  let cyMap = null;
+  if (pl.scenic && C.srcOk('caiyun')) {
+    const cy = await P.cyWeather(pl.lat, pl.lon, 7).catch(() => null);
+    if (cy && Array.isArray(cy.hourly) && cy.hourly.length) {
+      cyMap = {};
+      for (const h of cy.hourly) {
+        if (!h || h.temp == null || !h.time) continue;
+        cyMap[String(h.time).substr(0, 10) + ' ' + String(h.time).substr(11, 2)] = h;
+      }
+    }
+  }
+
   const hours = [];
   const diffs = [];
   for (const h of src) {
     const m = hfMap[h.key] || null;
+    const c = cyMap ? cyMap[h.key] || null : null;
     const row = {
       time: h.time, date: h.date,
-      qwT: qw ? nz(h.temp) : null,
-      hfT: m ? nz(m.temp) : null,
+      qwT: qw ? nzQ(h.temp) : null,
+      hfT: m ? nzH(m.temp) : null,
+      cyT: c ? c.temp : null,
       icon: h.icon, text: h.text, pop: h.pop,
       diff: (qw && m) ? rd(Math.abs(h.temp - m.temp), 1) : null,
     };
@@ -57,11 +79,18 @@ async function curve(pl) {
     avgDiff: diffs.length ? rd(diffs.reduce((a, b) => a + b, 0) / diffs.length, 2) : 0,
     sameRate: diffs.length ? rd((diffs.filter((v) => v < 0.5).length / diffs.length) * 100) : 0,
   };
+  /* 和风与华风是同一家数值模式的国内两条线（华风爱科即和风 QWeather 的国内主体）。
+     两者吻合度接近 100% 时不是「双源互验」，而是同一条数据被读了两次——
+     不标出来，AI 结论会把 100% 一致写成可信度证明，等于拿同源当交叉验证。
+     阈值：至少 6 个可比值、吻合度 ≥95%。华风只有点位、和风是网格时这条自然不成立。 */
+  stat.dup = !!(stat.n >= 6 && stat.sameRate >= 95);
   const out = {
     code: '200', hours, stat,
     /* curve 只跑和风 + 华风两条国内逐小时源；UApiPro 是逐日口径，
        放在 chart 里比，别在这里引用一个不存在的变量（曾把整条曲线打成 500） */
     cover: { qweather: qw ? qw.length : 0, huafeng: hf ? hf.length : 0 },
+    /* 平移量分源透出：后台能看出曲线是被谁拉上山的（成因为 caiyun 即为彩云锚点） */
+    shift: { qweather: sh.qw, huafeng: sh.hf, anchor: sh.anchor, elev: int(pl.elev) },
   };
   C.cacheWrite(ck, out, 900);
   return out;
@@ -99,7 +128,8 @@ function anchorNow(out, nowT) {
 }
 
 async function fused(pl, nowT = null) {
-  const ck = 'fuse:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
+  /* v2(12-12)：景区接入彩云直采，键换掉，别读到旧的融合结果 */
+  const ck = 'fuse2:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
   const hit = C.cacheRead(ck);
   if (hit) return anchorNow(hit.data, nowT);
 
@@ -120,6 +150,10 @@ async function fused(pl, nowT = null) {
   let W_QW = 0.55, W_HF = 0.15, W_OM = 0.30;
   if (pl.hf) { W_QW = 0.30; W_HF = 0.55; W_OM = 0.15; }
 
+  /* 景区 + 彩云覆盖：这条曲线直接以彩云为主（它和实况、主卡同一口径），
+     和风/华风/OM 只作对照列，避免「实况 5℃，曲线 2℃ 起步」自相矛盾 */
+  const cyMode = pl.scenic && cv.hours.some((h) => h.cyT != null);
+
   const hours = [];
   const spreads = [];
   cv.hours.forEach((h, i) => {
@@ -130,12 +164,16 @@ async function fused(pl, nowT = null) {
     if (h.qwT !== null) { acc += h.qwT * W_QW; wsum += W_QW; vals.push(h.qwT); }
     if (h.hfT !== null) { acc += h.hfT * W_HF; wsum += W_HF; vals.push(h.hfT); }
     if (omV !== null) { acc += omV * W_OM; wsum += W_OM; vals.push(omV); }
-    const base = wsum > 0 ? rd(acc / wsum, 1) : null;
+    let base = wsum > 0 ? rd(acc / wsum, 1) : null;
+    if (cyMode && h.cyT != null) {
+      vals.push(h.cyT);
+      base = h.cyT;
+    }
     if (vals.length >= 2) spreads.push(rd(Math.max(...vals) - Math.min(...vals), 1));
     hours.push({
       i, time: h.time, date: h.date,
       base, t: base, adj: 0,
-      qwT: h.qwT, hfT: h.hfT, omT: omV,
+      qwT: h.qwT, hfT: h.hfT, omT: omV, cyT: h.cyT,
       pop: h.pop, icon: h.icon, text: h.text, diff: h.diff,
       srcN: vals.length,
     });
@@ -177,6 +215,8 @@ async function fused(pl, nowT = null) {
         for (const a of list) {
           const i = a.i != null ? int(a.i) : -1;
           if (!hours[i] || hours[i].base === null) continue;
+          /* 彩云覆盖的小时不参与 AI 校准：这就是景点实测口径，改它等于往回退 */
+          if (cyMode && hours[i].cyT != null) continue;
           let delta;
           if (a.d != null && isFinite(a.d)) delta = parseFloat(a.d);
           else if (a.t != null && isFinite(a.t)) delta = parseFloat(a.t) - hours[i].base;
@@ -244,7 +284,7 @@ async function fused(pl, nowT = null) {
   const out = {
     code: '200',
     hours, summary, confidence, adjusted,
-    weights: { qweather: W_QW, huafeng: W_HF, openmeteo: W_OM },
+    weights: { qweather: W_QW, huafeng: W_HF, openmeteo: W_OM, caiyun: cyMode ? 1 : 0 },
     cover: {
       qweather: cv.cover.qweather,
       huafeng: cv.cover.huafeng,
@@ -279,15 +319,22 @@ async function compare(pl, cv) {
     对比小时数: st.n,
     最大温差: st.maxDiff + '℃',
     平均温差: st.avgDiff + '℃',
-    完全一致比例: st.sameRate + '%',
+    [st.dup ? '两源吻合度（同源，不代表互验）' : '完全一致比例']: st.sameRate + '%',
     气温区间: `${tmin}℃ ~ ${tmax}℃`,
     走势: trend,
     高概率降水: rain.length ? rain.slice(0, 6).join('、') : '无',
   };
+  if (st.dup) {
+    facts.同源提示 = '两套曲线来自同一家数值模式的国内两条线，吻合度高说明同源，不能当作两个独立来源互相验证；'
+      + '也要说明两条线走得太近时，山顶点位的地形订正很难靠它们体现出来';
+  }
   const sys = '你是天气数据核验助手。只依据给定统计写结论，严禁编造或改动数字，严禁提及数据来源名称，'
-    + '不超过 90 个汉字，语气客观，不用列表符号。';
+    + '不超过 90 个汉字，语气客观，不用列表符号。'
+    + '若统计里出现「同源提示」，禁止把吻合度高表述为两个来源互相印证，也不要暗示数据更可信。';
   const usr = '统计：\n' + JSON.stringify(facts)
-    + '\n\n请先用一句话概括两套预报的一致程度，再点出用户最该注意的时段（降水或气温变化）。';
+    + (st.dup
+      ? '\n\n请先用一句话说明两条曲线的吻合情况与该前提（同源），再点出用户最该注意的时段（降水或气温变化）。'
+      : '\n\n请先用一句话概括两套预报的一致程度，再点出用户最该注意的时段（降水或气温变化）。');
 
   const res = await P.arkChat(sys, usr, 200, 0.4, false);
   if (!res) return null;
@@ -355,6 +402,18 @@ async function bundle(pl) {
     } else C.srcResult('huafeng', false);
   }
 
+  /* 景区：彩云插在和风之前。和风在景区给的不是山上站，而是山脚格点/城区点位
+     （黄山点位是「黄山区」2332458，华风城区 10℃、和风网格 8℃），必须靠海拔订正推算；
+     彩云给的就是该坐标（带 DEM）的点位值。实测黄山光明顶：中国天气网山顶站 4.4℃、
+     彩云 5.1℃、和风订正后 0.5℃（偏差 3.9℃）。城市点位不受影响，仍是华风 → 和风 → 彩云。 */
+  if (!bd && pl.scenic && C.srcOk('caiyun')) {
+    const cy = await P.cyWeather(lat, lon, 7);
+    if (cy && cy.now) {
+      bd = { now: cy.now, daily: cy.daily || [] };
+      source = 'caiyun';
+    }
+  }
+
   if (!bd && C.srcOk('qweather')) {
     const n = await P.qwNow(loc);
     if (n) {
@@ -374,6 +433,18 @@ async function bundle(pl) {
         source = 'huafeng';
       } else C.srcResult('huafeng', false);
     } else C.srcResult('huafeng', false);
+  }
+
+  /* 彩云天气：国产雷达同化实况，对本地天气的贴合度比全球模式高，
+     所以排在 Open-Meteo / OWM 之前——和风、华风都拿不到时才轮到它。
+     一次 weather 综合调用同拿实况 + 逐日（额度按次计，2 万次要省着点），
+     失败/未配置/被后台关掉都返回 null，继续往下走既有兜底链。 */
+  if (!bd && C.srcOk('caiyun')) {
+    const cy = await P.cyWeather(lat, lon, 7);
+    if (cy && cy.now) {
+      bd = { now: cy.now, daily: cy.daily || [] };
+      source = 'caiyun';
+    }
   }
 
   /* 第三层：Open-Meteo 模式兜底。
@@ -465,7 +536,10 @@ async function bundle(pl) {
     } catch (e) { /* 订正失败退回原值，不让接口整体挂掉 */ }
   }
 
-  const preferred = source === 'hko' ? 'hko' : (preferHf ? 'huafeng' : 'qweather');
+  /* 景区走彩云是「首选」而不是「降级」——彩云本来就排在景区链路的和风之前，
+     若仍把 preferred 记成和风，前端会误报「和风无响应」 */
+  const preferred = source === 'hko' ? 'hko'
+    : (source === 'caiyun' && pl.scenic ? 'caiyun' : (preferHf ? 'huafeng' : 'qweather'));
   const res = {
     code: '200', city: cityName, source,
     preferred,
@@ -553,7 +627,8 @@ async function extra(pl) {
   const loc = rd(pl.lon, 2) + ',' + rd(pl.lat, 2);
   const out = { code: '200', air: null, uv: null, idx: [], src: {} };
 
-  const a = await C.httpJson(`https://${CFG.qweather.api}/v7/air/now?location=${loc}&lang=zh&key=${CFG.qweather.key}`, 3200);
+  /* 闸门前置：额度耗尽就当场返回空，别再打上游白等超时（以前这四个出口全绕过了 qwAllowed） */
+  const a = P.qwAllowed() ? await C.httpJson(`https://${CFG.qweather.api}/v7/air/now?location=${loc}&lang=zh&key=${CFG.qweather.key}`, 3200) : null;
   if (a && a.code === '200' && a.now) {
     const n = a.now;
     out.air = {
@@ -574,7 +649,7 @@ async function extra(pl) {
     if (omA) { out.air = omA; out.src.air = 'Open-Meteo 空气质量'; }
   }
 
-  const ix = await C.httpJson(`https://${CFG.qweather.api}/v7/indices/1d?location=${loc}&lang=zh&type=0&key=${CFG.qweather.key}`, 3200);
+  const ix = P.qwAllowed() ? await C.httpJson(`https://${CFG.qweather.api}/v7/indices/1d?location=${loc}&lang=zh&type=0&key=${CFG.qweather.key}`, 3200) : null;
   if (ix && ix.code === '200' && ix.daily) {
     const want = { 3: '穿衣', 9: '感冒', 14: '晾晒', 15: '交通' };
     for (const d of ix.daily) {
@@ -599,7 +674,7 @@ async function warning(pl) {
 
   const loc = rd(pl.lon, 2) + ',' + rd(pl.lat, 2);
   const out = { code: '200', list: [], src: '国家预警信息发布中心 · 12379' };
-  const w = await C.httpJson(`https://${CFG.qweather.api}/v7/warning/now?location=${loc}&lang=zh&key=${CFG.qweather.key}`, 3200);
+  const w = P.qwAllowed() ? await C.httpJson(`https://${CFG.qweather.api}/v7/warning/now?location=${loc}&lang=zh&key=${CFG.qweather.key}`, 3200) : null;
   if (w && w.code === '200' && w.warning) {
     const rank = { White: 1, Blue: 2, Yellow: 3, Orange: 4, Red: 5 };
     for (const x of w.warning) {
@@ -628,25 +703,62 @@ async function warning(pl) {
 
 /* ---------- 未来 24 小时 ---------- */
 async function hourly(pl) {
-  const ck = 'hourly:' + pl.loc + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
+  /* v2(12-12)：景区接入彩云直采温度，键换掉，别读到旧的平移结果 */
+  const ck = 'hourly2:' + pl.loc + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
   const hit = C.cacheRead(ck);
   if (hit) return hit.data;
 
   /* elevShift 要原料才算得出来；先让 curve 跑一遍把平移量写进缓存，
      否则单独请求 hourly 时景区还是山下的温度 */
-  if (pl.scenic && Number(pl.elev) > 0) await curve(pl);
+  const scenicElev = pl.scenic && Number(pl.elev) > 0;
+  if (scenicElev) await curve(pl);
   const shift = await elevShift(pl);
-  const r = await C.httpJson(`https://${CFG.qweather.api}/v7/weather/24h?location=${pl.loc}&key=${CFG.qweather.key}`, CFG.timeout);
+
+  const r = P.qwAllowed() ? await C.httpJson(`https://${CFG.qweather.api}/v7/weather/24h?location=${pl.loc}&key=${CFG.qweather.key}`, CFG.timeout) : null;
+  const okQw = !!(r && r.code === '200' && r.hourly);
+
+  /* 彩云：景区用它换温度（和主卡、融合曲线同一口径）；
+     和风 24h 失败时（额度耗尽 / 429）用它当整条时间轴——
+     以前只换温度、时间轴绑死和风，于是和风 500 时明明彩云 48 行在手，页面还是空的。 */
+  let cyArr = null, cyH = null;
+  if (C.srcOk('caiyun') && (scenicElev || !okQw)) {
+    const cy = await P.cyWeather(pl.lat, pl.lon, 7).catch(() => null);
+    if (cy && Array.isArray(cy.hourly) && cy.hourly.length) {
+      cyArr = cy.hourly;
+      cyH = {};
+      for (const x of cyArr) {
+        if (!x || x.temp == null || !x.time) continue;
+        cyH[String(x.time).substr(0, 10) + ' ' + String(x.time).substr(11, 2)] = num(x.temp);
+      }
+    }
+  }
+
   const list = [];
-  if (r && r.code === '200' && r.hourly) {
+  if (okQw) {
     for (const h of r.hourly) {
+      const k = String(h.fxTime).substr(0, 10) + ' ' + String(h.fxTime).substr(11, 2);
+      const cyT = cyH ? cyH[k] : null;
       list.push({
         time: h.fxTime.substr(11, 5),
         hour: int(h.fxTime.substr(11, 2)),
-        temp: shift ? rd(num(h.temp) + shift, 1) : num(h.temp),
+        temp: cyT != null ? cyT : (shift ? rd(num(h.temp) + shift, 1) : num(h.temp)),
+        src: cyT != null ? 'caiyun' : '',
         icon: C.iconQw(h.icon),
         text: h.text,
         pop: h.pop != null ? int(h.pop) : 0,
+      });
+    }
+  } else if (cyArr) {
+    /* 兜底时间轴：彩云给的就是目标坐标值，温度直接采信，不再套平移 */
+    for (const x of cyArr.slice(0, 24)) {
+      list.push({
+        time: String(x.time).substr(11, 5),
+        hour: int(String(x.time).substr(11, 2)),
+        temp: rd(num(x.temp), 1),
+        src: 'caiyun',
+        icon: x.icon || 'cloud',
+        text: x.text || '',
+        pop: x.pop != null ? int(x.pop) : 0,
       });
     }
   }
@@ -655,19 +767,18 @@ async function hourly(pl) {
   return out;
 }
 
-/* 华风点位实测 − 和风网格：重叠日期的平均落差。
-   远期没有华风的日子，用这个实测落差校准和风网格，比拿 Open-Meteo 按高差外推可靠得多
-   （OM 9km 网格把孤峰当山脚再干绝热抬升，会凭空多扣 8~10℃）。 */
-function hfGridShift(qw, hf) {
-  if (!qw || !hf || !qw.length || !hf.length) return 0;
-  const qm = {};
-  for (const d of qw) qm[d.date] = d;
+/* 两套逐日序列在重叠日期上的平均落差（ref − src），用来把 src 的网格/点位口径对齐到 ref。
+   夹在 ±ELEV_CLAMP、小于 0.4℃ 视为平手。 */
+function pairShift(ref, src) {
+  if (!ref || !src || !ref.length || !src.length) return 0;
+  const rm = {};
+  for (const d of ref) rm[d.date] = d;
   let n = 0, sum = 0;
-  for (const d of hf) {
-    const a = qm[d.date];
+  for (const d of src) {
+    const a = rm[d.date];
     if (!a || a.tempMax == null || d.tempMax == null) continue;
-    sum += d.tempMax - a.tempMax; n++;
-    if (a.tempMin != null && d.tempMin != null) { sum += d.tempMin - a.tempMin; n++; }
+    sum += a.tempMax - d.tempMax; n++;
+    if (a.tempMin != null && d.tempMin != null) { sum += a.tempMin - d.tempMin; n++; }
   }
   if (n < 4) return 0;
   let sh = rd(sum / n, 1);
@@ -676,11 +787,18 @@ function hfGridShift(qw, hf) {
   return sh;
 }
 
+/* 华风/彩云点位 − 和风网格：重叠日期的平均落差。
+   两个点位源都是「景点口径」，拿它们校准和风网格，比 OM 9km 按高差外推可靠——
+   后者对孤峰会凭空多扣 7~9℃。 */
+function hfGridShift(qw, hf) { return pairShift(hf, qw); }
+function cyGridShift(qw, cy) { return pairShift(cy, qw); }
+
 /* ---------- 逐日图表（双源） ---------- */
 async function chart(pl, range) {
   if (![7, 14, 15, 30, 40].includes(range)) range = 7;
-  /* v2：改成和逐小时一致的两种口径，缓存键必须换，否则会读到旧口径的结果 */
-  const ck = 'chart3:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '') + ':' + range;
+  /* v2：改成和逐小时一致的两种口径，缓存键必须换，否则会读到旧口径的结果
+     v3(12-12)：景区逐日接入彩云，键再换一次，防止读到没有彩云参与的旧平移量 */
+  const ck = 'chart4:' + pl.ck + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '') + ':' + range;
   const hit = C.cacheRead(ck);
   if (hit) return hit.data;
 
@@ -693,14 +811,22 @@ async function chart(pl, range) {
      多出来的日期它在 uaMap 里查不到，自然退回两源，不会出现半张空表 */
   let ua = null;
   try { ua = await P.uapiDaily(pl.name || (await P.qwCity(pl.loc) || {}).name || ''); } catch (e) { ua = null; }
+  /* 彩云逐日：只在景区拉。彩云格点带 DEM 订正，逐日值就是目标点位（子景点）的，
+     既是景区图的第三个可信源，也是「华风缺席时」校准和风网格的基准。
+     days 固定 7，与 bundle 天气包同缓存键（cywx:lat,lon:7），不额外烧额度 */
+  let cy = null;
+  if (pl.scenic && Number(pl.elev) > 0 && C.srcOk('caiyun')) {
+    try { cy = await P.caiyunDaily(pl.lat, pl.lon, 7); } catch (e) { cy = null; }
+  }
   /* 两家同时在手：把「华风点位 − 和风网格」的实测落差记进山头档案，
      华风被限流的那几天就靠它保住准确性 */
   if (pl.scenic && qw && hf) { try { ST.saveBias(pl, qw, hf); } catch (e) { /* 忽略 */ } }
 
-  const qwMap = {}, hfMap = {}, uaMap = {};
+  const qwMap = {}, hfMap = {}, uaMap = {}, cyMap = {};
   if (qw) for (const d of qw) qwMap[d.date] = d;
   if (hf) for (const d of hf) hfMap[d.date] = d;
   if (ua) for (const d of ua) uaMap[d.date] = d;
+  if (cy) for (const d of cy) cyMap[d.date] = d;
 
   let dates = Object.keys(qwMap);
   if (!dates.length) dates = Object.keys(hfMap).sort();
@@ -713,58 +839,90 @@ async function chart(pl, range) {
   const shiftDelta = (hasHf && pl.scenic && pl.elev > 0 && base > 0) ? elevDelta(pl.elev, base) : 0;
   const farDates = dates.filter((dt) => !hfMap[dt]);
   /* 远期只有和风网格时，优先用“华风实测 − 和风网格”的实测落差校准；
-     连华风点位都没有（hf 为空）才退回 Open-Meteo 全量重算 */
+     连华风点位都没有（hf 为空）才退回 Open-Meteo 全量重算。
+     彩云在的时候插在华风之后：彩云点位也是带地形订正的实测型数值，
+     用它校准网格比 OM 按高差外推准，只在彩云缺失时才轮得到 OM。 */
   const shiftHf = hasHf ? hfGridShift(qw, hf) : 0;
-  const shiftFull = (!hasHf && pl.scenic && pl.elev > 0) ? await elevDayShift(pl, [qw]) : 0;
+  const shiftCy = (!hasHf && cy) ? cyGridShift(qw, cy) : 0;
+  /* 彩云在的时候以它为准把其他源对齐：彩云是唯一带 DEM 订正的点位源
+     （实测黄山光明顶 5.1℃ vs 山顶站 4.4℃），而华风点位在黄山给 10℃、
+     和风网格给的是山脚值。用同一个落差把两家拉到景点口径，中位数才有意义。 */
+  const alignCy = !!(cy && qw);
+  const shQwCy = alignCy ? pairShift(cy, qw) : 0;
+  const shHfCy = alignCy ? pairShift(cy, hf) : 0;
+  const shiftFull = (!hasHf && !shiftCy && pl.scenic && pl.elev > 0) ? await elevDayShift(pl, [qw]) : 0;
   /* 华风缺席时，OM 全量推算对孤峰偏保守（9km 网格把山体抹平），黄山这类山顶能偏 7~9℃，
      需要站点实测兜一把。站点账本给的是「站点海拔处的数据源偏差」，是瞬时量，
      推到日最高/最低要打折（0.6），再夹 ±6℃——超过基本是站号配错或站点挂了，宁可不用。
-     华风在的时候不叠：华风点位本身就是山上实测，再叠站点偏差等于重复计。 */
-  const st = (!hasHf && pl.scenic) ? ST.loadStBias(pl) : null;
+     华风、彩云在的时候不叠：它们本身就是点位数值，再叠站点偏差等于重复计。 */
+  const st = (!hasHf && !shiftCy && pl.scenic) ? ST.loadStBias(pl) : null;
   const stShift = st ? Math.max(-6, Math.min(6, rd(st.bias * 0.6, 1))) : 0;
-  /* 远端：先用实测落差把网格拉回景区基准，再叠加目标海拔相对基准的增量，两端才接得上 */
-  const shiftFar = hasHf ? rd(shiftHf + shiftDelta, 1) : rd(shiftFull + stShift, 1);
+  /* 远端：先用实测落差把网格拉回景区基准，再叠加目标海拔相对基准的增量，两端才接得上。
+     有彩云时用「彩云点位 − 和风网格」的落差，没有彩云才退回 OM 全量重算 + 站点偏差 */
+  const shiftFar = hasHf ? rd(shiftHf + shiftDelta, 1) : (shiftCy ? shiftCy : rd(shiftFull + stShift, 1));
 
-  const shiftOf = (dt) => (hfMap[dt] ? shiftDelta : shiftFar);
+  /* 有彩云基准：每个源按自己的落差对齐到彩云口径；没有彩云才走原来的「华风日/远期」两档 */
+  const shiftOf = (dt, which) => {
+    if (alignCy) return which === 'hf' ? shHfCy : shQwCy;
+    return hfMap[dt] ? shiftDelta : shiftFar;
+  };
   const nz = (v, sh) => (v == null ? null : (sh ? rd(v + sh, 1) : v));
 
   const days = dates.map((dt) => {
-    const a = qwMap[dt] || null, b = hfMap[dt] || null;
-    const sh = shiftOf(dt);
+    const a = qwMap[dt] || null, b = hfMap[dt] || null, c = cyMap[dt] || null;
+    const shQ = shiftOf(dt, 'qw'), shH = shiftOf(dt, 'hf');
     const row = {
-      date: dt, qwMax: null, qwMin: null, hfMax: null, hfMin: null, uaMax: null, uaMin: null,
+      date: dt, qwMax: null, qwMin: null, hfMax: null, hfMin: null, cyMax: null, cyMin: null,
+      uaMax: null, uaMin: null,
       max: null, min: null, diff: null, spread: null, nsrc: 0, text: '', icon: 'cloud',
     };
-    if (a) { row.qwMax = nz(a.tempMax, sh); row.qwMin = nz(a.tempMin, sh); row.text = a.text; row.icon = a.icon; }
+    if (a) { row.qwMax = nz(a.tempMax, shQ); row.qwMin = nz(a.tempMin, shQ); row.text = a.text; row.icon = a.icon; }
     if (b) {
-      row.hfMax = nz(b.tempMax, sh); row.hfMin = nz(b.tempMin, sh);
+      row.hfMax = nz(b.tempMax, shH); row.hfMin = nz(b.tempMin, shH);
       if (!a) { row.text = b.text; row.icon = b.icon; }
     }
+    /* 彩云不平移：它给的就是目标坐标（含 DEM）的值，再加减等于二次订正 */
+    if (c) {
+      row.cyMax = c.tempMax == null ? null : c.tempMax;
+      row.cyMin = c.tempMin == null ? null : c.tempMin;
+      if (!a && !b) { row.text = c.text; row.icon = c.icon; }
+    }
     const u = uaMap[dt] || null;
-    if (u) { row.uaMax = nz(u.tempMax, sh); row.uaMin = nz(u.tempMin, sh); }
+    if (u) { row.uaMax = nz(u.tempMax, shQ); row.uaMin = nz(u.tempMin, shQ); }
     if (a && b) row.diff = rd(Math.abs(row.qwMax - row.hfMax), 1);
 
-    /* 三源取中位数：两家里有一家偏离时，中位数会把离群值让出去；
-       只有两家时就是平均，只有一家时直取——口径和原来一致，只是多了一个裁判 */
-    const mx = [row.qwMax, row.hfMax, row.uaMax].filter((v) => v != null).sort((x, y) => x - y);
-    const mn = [row.qwMin, row.hfMin, row.uaMin].filter((v) => v != null).sort((x, y) => x - y);
+    /* 多源取中位数：两家里有一家偏离时，中位数会把离群值让出去；
+       只有两家时就是平均，只有一家时直取——口径和原来一致，只是多了裁判 */
+    const mx = [row.qwMax, row.hfMax, row.cyMax, row.uaMax].filter((v) => v != null).sort((x, y) => x - y);
+    const mn = [row.qwMin, row.hfMin, row.cyMin, row.uaMin].filter((v) => v != null).sort((x, y) => x - y);
     const mid = (arr) => (!arr.length ? null : arr.length % 2 ? arr[(arr.length - 1) / 2] : rd((arr[arr.length / 2 - 1] + arr[arr.length / 2]) / 2, 1));
     row.max = mid(mx);
     row.min = mid(mn);
     row.nsrc = mx.length;
     if (mx.length >= 2) row.spread = rd(mx[mx.length - 1] - mx[0], 1);
+    /* 彩云在这天有值就直接采信：它是带 DEM 的点位真值（实测黄山光明顶 5.1℃，
+       山顶站 4.4℃，和风网格 8℃、OM 按海拔重算 −0.2℃），对齐后的和风/华风只作对照列。
+       彩云缺该日才用上面的多源中位数。 */
+    if (row.cyMax != null) {
+      row.max = row.cyMax;
+      if (row.cyMin != null) row.min = row.cyMin;
+    }
     return row;
   });
 
   const out = {
     code: '200', range, got: days.length, days,
-    mode: hasHf ? (farDates.length ? 'mixed' : 'delta') : 'full',
+    mode: alignCy ? 'caiyun-align' : (hasHf ? (farDates.length ? 'mixed' : 'delta') : (shiftCy ? 'caiyun' : 'full')),
     elevBase: base || null,
     shift: {
-      delta: shiftDelta, hfGrid: shiftHf, full: shiftFull,
+      delta: shiftDelta, hfGrid: shiftHf, cyGrid: shiftCy,
+      qwToCy: shQwCy, hfToCy: shHfCy, full: shiftFull,
       stBias: stShift, stBiasRaw: st ? st.bias : null, stBiasN: st ? st.n : 0,
     },
-    cover: { qweather: qw ? qw.length : 0, huafeng: hf ? hf.length : 0, uapi: ua ? ua.length : 0 },
+    cover: {
+      qweather: qw ? qw.length : 0, huafeng: hf ? hf.length : 0,
+      caiyun: cy ? cy.length : 0, uapi: ua ? ua.length : 0,
+    },
   };
   if (days.length) C.cacheWrite(ck, out, 1800);
   return out;

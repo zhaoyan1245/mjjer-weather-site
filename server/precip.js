@@ -223,11 +223,13 @@ async function precip(pl, elev = 0) {
       firstSnow, firstDay,
       hasRain: p72 >= 0.1 ? 1 : 0, hasSnow: s72 >= 0.3 ? 1 : 0,
     };
+    const temps = hours.map((x) => x.temp).filter((v) => v != null && isFinite(v));
     out.snow = {
       series: hours.map((x) => ({ d: x.d, t: x.t, cm: x.snow, temp: x.temp })),
       total: rd(s72, 1), max: rd(maxS, 1), maxAt: maxSAt,
       firstAt: firstSnow, firstDay,
-      minTemp: hours[0].temp, est: 1,
+      /* 雪段最低温：取整个 72 小时序列的最低值，不是首小时（首小时常常只是傍晚温度） */
+      minTemp: temps.length ? Math.min(...temps) : null, est: 1,
     };
   }
 

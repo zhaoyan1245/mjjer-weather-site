@@ -148,20 +148,9 @@ function cacheWrite(key, data, ttl) {
   try { fs.writeFileSync(tmp, body); fs.renameSync(tmp, p); } catch (e) {
     try { fs.unlinkSync(tmp); } catch (e2) {}
   }
-  if (Math.random() < 1 / 200) {
-    /* 偶尔清理过期 3 天以上的死数据 */
-    try {
-      const cut = Math.floor(Date.now() / 1000) - 259200;
-      for (const f of fs.readdirSync(CACHE_DIR)) {
-        if (!/^[0-9a-f]{32}\.json$/.test(f)) continue;
-        const fp = path.join(CACHE_DIR, f);
-        try {
-          const o = JSON.parse(fs.readFileSync(fp, 'utf8'));
-          if ((o.exp || 0) < cut) fs.unlinkSync(fp);
-        } catch (e) {}
-      }
-    } catch (e) {}
-  }
+  /* 过期数据清理交给 jobs/cache-clean.js：它每 20 分钟跑一次、且已按 32 位 md5 名过滤。
+     以前这里按 1/200 概率顺手全量扫一遍（readdirSync + 逐文件读 + JSON.parse），
+     实测 4436 个文件 / 355ms 主线程同步阻塞，1 核容器上会被放大成请求超时。 */
 }
 
 /* ---------- 上游状态：熔断 + 华风每日配额 ---------- */
@@ -206,11 +195,64 @@ const now = () => Math.floor(Date.now() / 1000);
  * 现在熔断期每 60 秒放行一次真实请求做探测，一旦成功立刻清零恢复。 */
 const BREAKER_BASE = 90, BREAKER_MAX = 600, PROBE_EVERY = 60;
 
+/* ---------- 天气源总开关 ----------
+ * 后台「数据源开关」写 data/src-switch.json，用来在某家到期/欠费/彻底不能用时
+ * 直接把它从链路里摘掉，而不是等它一路 401/403 被熔断器慢慢摘。
+ * 只存「关掉的」源（键 = 源名，值 = 关闭时间戳），文件里没有就是开着：
+ * 默认全开、新增源不用回来改这个文件，也不会因为文件缺失/写坏把整站关黑。
+ * srcOk() 第一道判断就是它，所有走 srcOk 的源函数都像「熔断中」一样被跳过，
+ * 一次请求都不会发出去。 */
+const SRC_FILE = path.join(CACHE_DIR, 'src-switch.json');
+let swCache = null, swMtime = 0;
+function srcOffMap() {
+  try {
+    const mt = fs.statSync(SRC_FILE).mtimeMs;
+    if (swCache && mt === swMtime) return swCache;
+    const j = JSON.parse(fs.readFileSync(SRC_FILE, 'utf8'));
+    const off = (j && j.off && typeof j.off === 'object') ? j.off : {};
+    /* 过滤掉值为 null/undefined 的脏键，避免 "源名": null 被当成关闭 */
+    const clean = {};
+    for (const k of Object.keys(off)) if (off[k] != null) clean[k] = off[k];
+    swCache = clean;
+    swMtime = mt;
+  } catch (e) {
+    if (!swCache) swCache = {};
+  }
+  return swCache;
+}
+function srcEnabled(name) {
+  return srcOffMap()[name] == null;
+}
+function srcOffAt(name) {
+  const v = srcOffMap()[name];
+  return v == null ? 0 : int(v);
+}
+function setSrcSwitch(name, on) {
+  const cur = Object.assign({}, srcOffMap());
+  if (on) delete cur[name]; else cur[name] = now();
+  try {
+    const tmp = SRC_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ off: cur, updated: now() }, null, 2));
+    fs.renameSync(tmp, SRC_FILE);
+  } catch (e) { return { ok: false, msg: '写入失败：' + (e && e.message) }; }
+  swCache = cur;
+  try { swMtime = fs.statSync(SRC_FILE).mtimeMs; } catch (e) { swMtime = 0; }
+  return { ok: true, off: !on };
+}
+
 /* 当日额度已经打完的源直接判不可用。以前没有这道闸，和风 402 之后每个访客
    还会再打一遍上游，既拿不到数据又拖慢响应，还要多花 200~400ms 等超时重试。 */
 const QUOTA_GATED = { qweather: 1, huafeng: 1 };
 function outOfQuota(name) {
   if (!QUOTA_GATED[name]) return false;
+  /* 华风：平台响应头 rem 是唯一权威剩余，闸门只认它；本地自计数只在头部缺失时兜底。
+     旧版拿 usage.json 的本地次数跟 500 比，本地把重试/并发各算一次，比平台实际计费多近一倍，
+     平台还剩两百多次就被本地闸门误关一整天。 */
+  if (name === 'huafeng') {
+    const q = stateRead().quota || {};
+    if (q.rem != null) return Number(q.rem) <= 0;
+    return int(q.n) >= CFG.huafeng.quota_day;
+  }
   try {
     const left = require('./usage').leftToday(name);
     return left !== null && left <= 0;
@@ -218,6 +260,9 @@ function outOfQuota(name) {
 }
 
 function srcOk(name) {
+  /* 后台关掉的源：直接判不可用，调用方会像遇到熔断一样退到下一个源，
+     上游一次请求都不会发（这是「源到期即刻摘掉」的唯一入口，别在别处重复拦） */
+  if (!srcEnabled(name)) return false;
   if (outOfQuota(name)) return false;
   const s = stateRead();
   if (!s.src[name]) s.src[name] = { fail: 0, until: 0, probe: 0 };
@@ -264,10 +309,13 @@ const QUOTA_TTL = 1800;
 function quotaOk() {
   const s = stateRead();
   if (s.quota.date !== ymd()) return true;
+  /* 平台给了权威剩余：直接认 rem，不再用本地自计数猜 */
+  if (s.quota.rem != null) return Number(s.quota.rem) > 0;
+  /* 头部缺失时退回本地计数；明确 403 用尽才上锁，30 分钟后放行探测一次 */
   if (int(s.quota.n) < CFG.huafeng.quota_day) return true;
   const t = int(s.quota.exh || 0);
-  /* 没有证据时间戳 = 老版本留下的脏数据，直接清掉重来 */
-  if (!t) { s.quota.n = 0; stateWrite(s); return true; }
+  /* 没有证据时间戳说明本地计数是老脏数据：只放行，不清零自计数，避免把当天额度凭空拉长 */
+  if (!t) return true;
   return (now() - t) > QUOTA_TTL;
 }
 function quotaInc() {
@@ -329,7 +377,17 @@ function serialize(name, fn) {
 }
 
 /* ---------- HTTP ---------- */
+/* 出口总闸：后台关掉的源，连「解析站号 / 定位 key」这类附属请求也一律不发。
+   只拦业务层的 srcOk 是不够的——nmcNow 是先按名字解析站点（要打好几次列表接口）、
+   再检查额度的，光在业务层拦，解析那几次照样跑出去。
+   所以闸门放在 HTTP 出口，按域名归类认源，关了就是零请求。 */
+function srcBlocked(url) {
+  const name = U.srcOf(url);
+  return !!name && !srcEnabled(name);
+}
+
 async function httpJson(url, timeoutMs = 2000, headers = null) {
+  if (srcBlocked(url)) return null;
   U.bump(url);                       /* 用量记账就埋在这一层：所有上游请求都从这里出去 */
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), Math.max(300, timeoutMs));
@@ -352,6 +410,8 @@ async function httpJson(url, timeoutMs = 2000, headers = null) {
 /* 带 HTTP 状态码的 JSON 抓取：上游限流（429）与真不可用（5xx/超时）必须能区分，
    否则一次 QPS 突刺会被误当成「当日额度耗尽」，整天把源摘掉。 */
 async function httpJsonRaw(url, timeoutMs = 2000, headers = null) {
+  /* 关掉的源连状态码都没有：调用方拿到 status=0 会当「没连上」处理，正好退到下一个源 */
+  if (srcBlocked(url)) return { status: 0, body: null, err: 'src-off' };
   U.bump(url);
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), Math.max(300, timeoutMs));
@@ -398,6 +458,7 @@ function noteLimit(name, info) {
 
 /* 抓纯文本（中国天气网的 sk_2d 返回 `var dataSK={...}`，不是合法 JSON） */
 async function httpText(url, timeoutMs = 4000, headers = null) {
+  if (srcBlocked(url)) return null;
   U.bump(url);
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), Math.max(300, timeoutMs));
@@ -458,6 +519,7 @@ module.exports = {
   cst, ymd, hm, hourOf, pad2,
   cacheRead, cacheWrite,
   stateRead, stateWrite, srcOk, srcResult, srcState, outOfQuota,
+  srcEnabled, srcOffAt, setSrcSwitch,
   quotaOk, quotaInc, quotaExhaust, quotaSync, serialize, headerMark, headerState,
   httpJson, httpJsonRaw, httpText, noteLimit, iconQw, iconHf, dew,
   getStats: () => ({ hit: HITS, miss: MISS }),

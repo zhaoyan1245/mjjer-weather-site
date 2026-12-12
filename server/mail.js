@@ -206,12 +206,17 @@ function add(email, pl, opt = {}) {
   const s = {
     id: newId(), email: e, loc: pl.loc, lat: pl.lat, lon: pl.lon,
     name: pl.name || '', scenic: pl.scenic ? '1' : '0', hf: pl.hf || '',
+    scenicName: pl.scenicName || '',
     created: now, status: 'pending',
     alert: opt.alert === false ? 0 : 1,
     warn: opt.warn === false ? 0 : 1,
     hike: (opt.hike && pl.scenic) ? 1 : 0,
     elev: Number(pl.elev) > 0 ? Number(pl.elev) : 0,
-    baseElev: Number(pl.baseElev) > 0 ? Number(pl.baseElev) : (Number(pl.elev) > 0 ? Number(pl.elev) : 0),
+    /* 基准海拔只存显式给的山脚值；山顶表海拔是目标值，回填当基准会让高差订正归零 */
+    baseElev: Number(pl.baseElev) > 0 ? Number(pl.baseElev) : 0,
+    tableElev: Number(pl.tableElev) > 0 ? Number(pl.tableElev) : 0,
+    cn: pl.cn || '',
+    foot: pl.foot || null,
     lastSent: 0, lastSig: '', lastCheck: 0, dayKey: '', dayN: 0,
   };
   db.subs.push(s);
@@ -259,10 +264,12 @@ function remove(t) {
 /* ---------- 判断是否需要提醒 ---------- */
 async function evaluate(s) {
   const pl = { loc: s.loc, lat: s.lat, lon: s.lon, ck: s.loc, hf: s.hf || '', name: s.name, scenic: s.scenic === '1' };
-  if (s.scenic === '1' && Number(s.elev) > 0) {
-    pl.elev = Number(s.elev);
-    pl.baseElev = Number(s.baseElev) > 0 ? Number(s.baseElev) : Number(s.elev);
-  }
+  if (Number(s.elev) > 0) pl.elev = Number(s.elev);
+  if (Number(s.baseElev) > 0) pl.baseElev = Number(s.baseElev);
+  if (Number(s.tableElev) > 0) pl.tableElev = Number(s.tableElev);
+  if (s.cn) pl.cn = s.cn;
+  if (s.foot) pl.foot = s.foot;
+  if (s.scenicName) pl.scenicName = s.scenicName;
 
   /* 景区专属：不是「提醒天气」，而是算出一个真正值得上山的窗口 */
   if (s.hike) {

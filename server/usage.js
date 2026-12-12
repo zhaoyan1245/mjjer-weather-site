@@ -14,7 +14,10 @@ const RULES = [
   { src: 'qweather', re: /qweather\.com/i },
   { src: 'huafeng', re: /weathercn\.com/i },
   { src: 'uapi', re: /uapis\.cn/i },
+  { src: 'caiyun', re: /caiyunapp\.com/i },
   { src: 'openmeteo', re: /open-meteo\.com/i },
+  { src: 'opentopo', re: /opentopodata\.org/i },
+  { src: 'owm', re: /openweathermap\.org/i },
   { src: 'mapbox', re: /api\.mapbox\.com|mapbox\.com\/styles/i },
   { src: 'rainviewer', re: /rainviewer\.com/i },
   { src: 'ark', re: /ark\.cn-beijing\.volces\.com/i },
@@ -29,8 +32,11 @@ const RULES = [
 const DEFAULTS = {
   qweather: { label: '和风天气', monthly: 300000, precise: false, note: '官方无查额接口。实测 2026-12-10 一天 4484 次、零 429，「1000 次/天」的旧估计明显偏低，改按 1 万次/天（月 30 万）估；真到顶会和风 429，由熔断接手' },
   huafeng: { label: '华风爱科', monthly: 15000, precise: false, note: '测试 Key 500 次/天，月约 1.5 万，按本地调用计' },
-  uapi: { label: 'UApiPro', monthly: 3500, precise: true, note: '积分制，2 积分/次 commercial 定位；剩余读响应头，精确' },
-  openmeteo: { label: 'Open-Meteo', monthly: 300000, precise: false, note: '免费非商用约 1 万次/天，一般打不满' },
+  uapi: { label: 'UApiPro', monthly: 3500, precise: true, note: '积分制，余额由响应头直读，看板直接展示平台剩余积分，不按本地月额度折算占比' },
+  caiyun: { label: '彩云天气', monthly: 20000, precise: false, note: '个人开发包总量 2 万次（含免费额度），不是每月重置；官方无查余接口，这里按本地调用次数估，跨月累计会低估，实际以彩云控制台为准' },
+  openmeteo: { label: 'Open-Meteo', monthly: 300000, precise: false, note: '免费非商用额度按「坐标数」算，约 1 万 locations/天（月 30 万）；本地按坐标数记账，不再按请求数' },
+  opentopo: { label: 'OpenTopoData', monthly: 30000, precise: false, note: 'SRTM 30m 公开实例 1000 次/天、1 次/秒，每次最多 100 点' },
+  owm: { label: 'OWM', monthly: 30000, precise: false, note: 'OpenWeatherMap 免费档 1000 次/天、60 次/分，按 3 万次/月估；只统计调用次数，超限由熔断接手' },
   mapbox: { label: 'Mapbox', monthly: 50000, precise: false, note: '免费 5 万次/月地图加载，按瓦片请求数估' },
   rainviewer: { label: 'RainViewer', monthly: 0, precise: false, note: '雷达瓦片由浏览器直连，服务端只统计代理请求' },
   ark: { label: '豆包大模型', monthly: 0, precise: false, note: '按 token 计费，这里只统计调用次数' },
@@ -160,13 +166,13 @@ function report() {
     const s = sourceCfg(k);
     let used = Number(d.totals[k]) || 0;
     let left = s.monthly > 0 ? Math.max(0, s.monthly - used) : null;
-    /* UApiPro 有真实剩余：用它反推已用，别让「本地从部署起才记账」的 3 次顶掉真实消耗 */
+    let live = null;
+    /* UApiPro 有平台真实余额（响应头 billing-quota）：直接展示，不拿本地月额度去折百分比 */
     if (k === 'uapi' && c.uapiLive && c.uapiLive.t && Date.now() - c.uapiLive.t < 7 * 86400000) {
-      const live = Number(c.uapiLive.left) || 0;
+      live = Number(c.uapiLive.left) || 0;
       left = live;
-      if (s.monthly > 0) used = Math.max(used, Math.max(0, s.monthly - live));
     }
-    const pct = s.monthly > 0 ? Math.min(100, Math.round((used / s.monthly) * 100)) : null;
+    const pct = s.monthly > 0 && live == null ? Math.min(100, Math.round((used / s.monthly) * 100)) : null;
     return {
       key: k,
       label: s.label,
@@ -175,6 +181,7 @@ function report() {
       quota: s.monthly,
       left,
       pct,
+      live,
       precise: s.precise,
       note: s.note,
       last: d.last[k] || 0,

@@ -110,6 +110,10 @@ pre{margin:10px 0 0;padding:13px;border-radius:11px;background:rgba(0,0,0,.35);b
       </div>
       <div class="grid" id="srcs"></div>
       <div class="hint" id="srcHint">华风额度每天 450 次（官方 500，留余量）；巡检只在熔断或出现失败时发请求，恢复后自动切回。</div>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)">
+        <div class="hint" style="margin:0 0 8px">源开关：关掉后后端一次请求都不再发这个源（不是熔断，是彻底摘掉）。适合某家到期、欠费、改版失联时用。已经在页面缓存里的结果最长 15 分钟内仍会显示，属正常。</div>
+        <div class="row" id="srcSw" style="flex-wrap:wrap;gap:10px 18px"></div>
+      </div>
     </div>
 
 
@@ -540,15 +544,22 @@ function renderUsage(u) {
     const pct = s.pct == null ? null : s.pct;
     const cls = pct == null ? '' : (pct >= 90 ? 'bad' : (pct >= 70 ? 'warn' : ''));
     const tag = s.quota ? (s.precise ? '<span class="badge b-prec">精确</span>' : '<span class="badge b-est">估算</span>') : '';
+    const isLive = s.live != null;
+    const quotaCell = isLive
+      ? '<span class="hint">积分制·直读</span>'
+      : '<input class="qin" id="q_' + s.key + '" type="number" min="0" step="100" value="' + (s.quota || 0) + '">';
+    const pctCell = isLive
+      ? '<span class="hint">平台余额直读</span>'
+      : (pct == null ? '<span class="hint">—</span>'
+          : '<div class="bar ' + cls + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>'
+            + '<div class="hint" style="margin-top:3px;font-size:11px">' + pct + '%</div>');
     return '<tr>'
       + '<td>' + esc(s.label) + tag + '<div class="hint" style="margin:2px 0 0;font-size:11px">' + esc(s.note || '') + '</div></td>'
       + '<td style="text-align:right" class="mono">' + fmtN(s.today) + '</td>'
       + '<td style="text-align:right" class="mono">' + fmtN(s.month) + '</td>'
-      + '<td style="text-align:right"><input class="qin" id="q_' + s.key + '" type="number" min="0" step="100" value="' + (s.quota || 0) + '"></td>'
+      + '<td style="text-align:right">' + quotaCell + '</td>'
       + '<td style="text-align:right" class="mono">' + (s.left == null ? '不限' : fmtN(s.left)) + '</td>'
-      + '<td>' + (pct == null ? '<span class="hint">—</span>'
-          : '<div class="bar ' + cls + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>'
-            + '<div class="hint" style="margin-top:3px;font-size:11px">' + pct + '%</div>') + '</td>'
+      + '<td>' + pctCell + '</td>'
       + '</tr>';
   }).join('');
   $('usTable').innerHTML = rows || '<tr><td colspan="6" class="hint">还没有记账数据，跑一会儿再看</td></tr>';
@@ -671,6 +682,33 @@ function hhmmss() {
   const d = new Date(Date.now() + 8 * 3600e3);
   const p = (n) => String(n).padStart(2, '0');
   return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds());
+}
+
+/* 秒级时间戳 → 北京时间「MM-DD HH:MM」，用于显示源是什么时候被关掉的 */
+function hhmmTime(sec) {
+  if (!sec) return '';
+  const d = new Date(Number(sec) * 1000 + 8 * 3600e3);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
+
+/* 源开关：关掉是人工摘除（不会自动恢复），和熔断的自动回切是两件事 */
+async function toggleSrc(name, on, el) {
+  const warn = {
+    qweather: '和风是主源：关掉后页面会明显降级，逐小时曲线与逐日预报可能缺失。',
+    openmeteo: 'Open-Meteo 是准确率账本的对账基准：关掉后账本停止结算，曲线也少一条。',
+    huafeng: '华风承担景区山头实测：关掉后景区模式退回按海拔推算。',
+    cnweather: '中国天气网承担景区站实况与巡检：关掉后山头实测一并停用。',
+  }[name];
+  if (!on && !confirm('确定关闭「' + name + '」？关掉后后端不再向它发任何请求。'
+      + (warn ? '\n\n' + warn : ''))) { if (el) el.checked = true; return; }
+  try {
+    const r = await api('admin=srcswitch&src=' + encodeURIComponent(name) + '&on=' + (on ? 1 : 0) + '&token=' + token);
+    toast(r.ok ? (r.msg || (on ? '已启用' : '已关闭')) : ('切换失败：' + (r.msg || '')), r.ok ? '' : 'err');
+  } catch (e) {
+    toast('切换失败：' + e.message, 'err');
+  }
+  loadSrc();
 }
 
 async function loadDup() {
@@ -1024,13 +1062,21 @@ async function elevFix(i) {
 }
 
 function renderSrc(d) {
-  const label = { ok: '正常', degraded: '有失败', cooling: '冷却中' };
-  const cls = { ok: 't-ok', degraded: 't-run', cooling: 't-fail' };
+  const label = { ok: '正常', degraded: '有失败', cooling: '冷却中', off: '已关闭' };
+  const cls = { ok: 't-ok', degraded: 't-run', cooling: 't-fail', off: 't-fail' };
   $('srcs').innerHTML = (d.srcs || []).map((x) => {
-    const extra = x.cooling ? ' · 剩余 ' + Math.ceil(x.left / 60) + ' 分钟' : (x.fail ? ' · 失败 ' + x.fail + ' 次' : '');
+    const extra = !x.on
+      ? (x.offAt ? ' · 关闭于 ' + hhmmTime(x.offAt) : ' · 手动摘除')
+      : (x.cooling ? ' · 剩余 ' + Math.ceil(x.left / 60) + ' 分钟' : (x.fail ? ' · 失败 ' + x.fail + ' 次' : ''));
     return '<div class="stat"><b class="srcname">' + esc(x.label) + '</b>'
       + '<span><span class="tag ' + (cls[x.state] || 't-idle') + '">' + (label[x.state] || x.state) + '</span>'
       + esc(extra) + '</span></div>';
+  }).join('');
+
+  /* 源开关：勾着=启用。关掉是「彻底不发请求」，跟熔断（自动恢复）分开 */
+  $('srcSw').innerHTML = (d.srcs || []).map((x) => {
+    return '<label class="switch"><input type="checkbox" ' + (x.on ? 'checked' : '')
+      + ' onchange="toggleSrc(\'' + esc(x.name) + '\', this.checked, this)">' + esc(x.label) + '</label>';
   }).join('');
 
   const q = d.quota || {};

@@ -10,7 +10,7 @@ const led = ref(null)
 const ledErr = ref('')
 const loading = ref(false)
 
-const SRC_NAME = { qw: '和风', om: 'Open-Meteo', hf: '华风', uapi: 'UApiPro', nmc: '中央气象台' }
+const SRC_NAME = { qw: '和风', om: 'Open-Meteo', hf: '华风', caiyun: '彩云', uapi: 'UApiPro', nmc: '中央气象台' }
 
 async function load() {
   loading.value = true
@@ -46,6 +46,26 @@ const overall = computed(() => {
   }
   return out
 })
+
+/* 这一行的基准是不是山顶站实测（非 0 才标「站」徽标） */
+function stnOf(p) {
+  let n = 0
+  for (const s of (led.value && led.value.srcs) || []) {
+    const c = p.cells && p.cells[s]
+    if (c && c.stn) n = Math.max(n, c.stn)
+  }
+  return n
+}
+function stnTitle(p) {
+  let stn = 0, omn = 0
+  for (const s of (led.value && led.value.srcs) || []) {
+    const c = p.cells && p.cells[s]
+    if (!c) continue
+    stn = Math.max(stn, c.stn || 0)
+    omn = Math.max(omn, c.omn || 0)
+  }
+  return '基准：山顶站实测 ' + stn + ' 天 / 模式再分析 ' + omn + ' 天'
+}
 
 /* 每个地点最准的那家：先看准确度，相同再看 MAE */
 function bestOf(p) {
@@ -83,7 +103,7 @@ const meanAcc = computed(() => {
 /* ---------------- 近 90 天走势 ----------------
    后端每天为每个源存一行 [命中天数, 结算天数]，这里只换算成百分比画线。
    某天没有数据就留 null，让线断开——不拿 0% 去糊一段假的急跌。 */
-const SRC_COLOR = { qw: '#6ee7a8', om: '#7fb8ff', uapi: '#ffd166', nmc: '#f97362' }
+const SRC_COLOR = { qw: '#6ee7a8', om: '#7fb8ff', caiyun: '#a78bfa', uapi: '#ffd166', nmc: '#f97362' }
 
 const trendRows = computed(() => {
   const t = (led.value && led.value.trend) || []
@@ -197,7 +217,7 @@ function maeText(c) {
         </thead>
         <tbody>
           <tr v-for="p in led.places" :key="p.place">
-            <td class="pl">{{ p.place }}<i v-if="p.scenic">山</i></td>
+            <td class="pl">{{ p.place }}<i v-if="p.scenic">山</i><i v-if="stnOf(p)" class="st" :title="stnTitle(p)">站</i></td>
             <td v-for="s in led.srcs" :key="s" :class="{ win: bestOf(p).src === s }">
               <div v-if="p.cells[s] && p.cells[s].acc != null" class="acc" :class="tone(p.cells[s].acc)">
                 <b>{{ p.cells[s].acc }}%</b>
@@ -250,7 +270,7 @@ function maeText(c) {
     </div>
 
     <p v-if="led" class="lg-note">
-      口径：{{ led.rule }}。基准：{{ led.basis }}。单元格下方小字为最高温 / 最低温的平均绝对误差（MAE，℃）。
+      口径：{{ led.rule }}。基准：{{ led.basis }}。单元格下方小字为最高温 / 最低温的平均绝对误差（MAE，℃）。带「站」的地点表示该行已用山顶站实测对账。
     </p>
 
     <div class="lg-act">
@@ -288,6 +308,7 @@ function maeText(c) {
 .lg-tb td.pl { color: rgba(255, 255, 255, .78); }
 .lg-tb td.pl i { font-style: normal; font-size: 10px; margin-left: 5px; padding: 0 5px; border-radius: 6px;
   color: #9ad6ff; background: rgba(154, 214, 255, .14); }
+.lg-tb td.pl i.st { color: #b8e986; background: rgba(184, 233, 134, .14); }
 .lg-tb th.best, .lg-tb td.best { border-left: 1px solid rgba(255, 255, 255, .07); }
 .lg-tb .win { background: rgba(255, 255, 255, .03); }
 

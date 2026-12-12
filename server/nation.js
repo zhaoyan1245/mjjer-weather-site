@@ -68,6 +68,8 @@ function points() {
 async function batchFetch(pts, tryNo) {
   const lat = pts.map((p) => p[0].toFixed(2)).join(',');
   const lon = pts.map((p) => p[1].toFixed(2)).join(',');
+  /* 直连 fetch，不经 core 出口闸：Open-Meteo 被关掉时格点预热直接停 */
+  if (!C.srcEnabled('openmeteo')) return null;
   const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat +
     '&longitude=' + lon +
     '&current=temperature_2m,precipitation,rain,snowfall,cloud_cover,wind_speed_10m&daily=snowfall_sum&timezone=UTC&forecast_days=1';

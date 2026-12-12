@@ -27,7 +27,9 @@ function run() {
   let removed = 0;
   try {
     for (const f of fs.readdirSync(C.CACHE_DIR)) {
-      if (!f.endsWith('.json')) continue;
+      /* 只碰 32 位 md5 命名的缓存文件：data/ 里还有 bounds.json(10MB)、各类状态库
+         和备份目录，逐个 JSON.parse 会让 1 核容器主线程卡住 1 秒以上（实测 4460 文件 / 1155ms） */
+      if (!/^[0-9a-f]{32}\.json$/.test(f)) continue;
       const fp = path.join(C.CACHE_DIR, f);
       try {
         const o = JSON.parse(fs.readFileSync(fp, 'utf8'));
