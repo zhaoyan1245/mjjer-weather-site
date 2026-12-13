@@ -4,7 +4,10 @@ import WeatherIcon from './WeatherIcon.vue'
 
 const props = defineProps({
   now: { type: Object, required: true },
-  extra: { type: Object, default: null }
+  extra: { type: Object, default: null },
+  /* 口径未对齐（后端 elevAdj 与当前档位差 > 40 m）时，温度一律画破折号：
+     显示一个「看起来正常」的错值，比空着更容易误导 */
+  stale: { type: Boolean, default: false }
 })
 
 const air = computed(() => (props.extra && props.extra.air) || null)
@@ -53,12 +56,12 @@ const spf = computed(() => {
 <template>
   <div class="hero">
     <WeatherIcon :name="now.icon" animated />
-    <div class="temp">{{ now.temp }}<span class="deg">°</span></div>
+    <div class="temp">{{ stale ? '—' : now.temp }}<span v-if="!stale" class="deg">°</span></div>
   </div>
 
   <p class="cond">
     {{ now.text }}
-    <span class="feels">体感 {{ now.feelsLike }}°</span>
+    <span class="feels">体感 {{ stale ? '—' : now.feelsLike + '°' }}</span>
   </p>
 
   <div class="meta">

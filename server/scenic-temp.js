@@ -436,6 +436,26 @@ function elevDelta(target, base, date) {
   return lapseDrop(base, target, date || new Date());
 }
 
+/* ---------- 彩云温度：以「低地基线 + 直减」为物理锚，不再把它当山顶值 ----------
+ * 12-13 12:29 的现场：彩云在玉京峰坐标（1817m）返回 13.8℃，而玉山县城实测 12℃——
+ * 山顶比县城还暖 1.8℃。原实现把 13.8 当成山顶值再往 397m 推，报出 21.7℃，
+ * 山脚比县城高 10℃，用户一眼就看穿。
+ * 彩云的格点并不保证落在峰顶上，有时是谷地值、有时接近山顶（黄山那次 5.1 与山顶站 4.4 很贴）。
+ * 所以这里不再猜它是哪一层，直接用 OM 在 200 m 的模型值 + 分层直减算出目标海拔的物理值：
+ *   · 彩云与物理值相差 ≤1℃ —— 说明它这次确实在目标高度附近，采信（保留分钟级实时性）；
+ *   · 相差更大 —— 判定格点不在目标海拔，用物理值。
+ * 三清山 1817m 由此得 4.4℃、397m 得 12.7℃（县城 12℃），全域自洽。
+ */
+async function caiyunTarget(pl, target, cur) {
+  const BASE_E = 200;
+  const low = await omAtElev(pl.lat, pl.lon, BASE_E).catch(() => null);
+  const lowT = low && isFinite(num(low.temp)) ? num(low.temp) : null;
+  if (lowT == null) return null;
+  const phys = lowT + elevDelta(target, BASE_E);
+  const useCy = isFinite(cur) && Math.abs(cur - phys) <= 1;
+  return { T: useCy ? cur : phys, phys: rd(phys, 1), lowT: rd(lowT, 1), baseE: BASE_E, useCy };
+}
+
 /* 应用一个温度差（℃），同步改实况与逐日 */
 function applyDelta(bd, k, target, base, meta) {
   if (!bd || !bd.now) return false;
@@ -553,6 +573,19 @@ async function apply(pl, bd, source) {
           cnTemp: rd(st.temp, 1), cnElev: stElev, cnCity: st.city || '', cnTime: st.time || '',
           cnStale: !!st.stale,
         };
+        /* 彩云只认坐标、不认 elev：切到山脚/山腰档时它仍是山顶点位的温度，
+           必须按分层直减率往下推，否则点「金沙 395」看到的还是山顶 6.1℃。 */
+        const ct0 = await caiyunTarget(pl, target, cur);
+        if (ct0) {
+          if (!ct0.useCy) bd.now.elevFuse.pick = ct0.phys;
+          return applyDelta(bd, ct0.T - cur, target, ct0.baseE, {
+            regime: ct0.useCy ? 'caiyun' : 'caiyun-lapse',
+            note: (ct0.useCy
+              ? `彩云 ${rd(cur, 1)}℃ 与低地基线推算 ${ct0.phys}℃ 一致（基线 ${ct0.lowT}℃，${ct0.baseE} m），采信`
+              : `彩云 ${rd(cur, 1)}℃ 不在 ${Math.round(target)} m 的高度上，改用低地基线 ${ct0.lowT}℃（${ct0.baseE} m）+ 分层直减 = ${ct0.phys}℃`)
+              + `；对照中国天气网${st.city || '景区站'} ${rd(st.temp, 1)}℃（站点 ${Math.round(stElev)} m）`,
+          });
+        }
         return applyDelta(bd, 0, target, target, {
           regime: 'caiyun',
           note: `彩云天气已按地形订正到 ${Math.round(target)} m，直接采信`
@@ -691,6 +724,24 @@ async function apply(pl, bd, source) {
    * 所以彩云直接采信，只把 OM 目标海拔重算的值挂进 elevFuse 供后台对照：两者分歧大也以
    * 彩云为准——OM 9km 网格对孤峰系统性偏冷，这一点路线 B 的注释里已经确认过。 */
   if (source === 'caiyun') {
+    /* 彩云只认坐标、不认 elev：同一个点切到「金沙 395m」时它仍返回山顶点位的温度。
+       景区整体页（pl.spot 为空）切档与代表海拔差得远时，必须自己按直减率往下推，
+       否则点山脚看到的是山顶的 6.1℃；子景点页坐标本身就是那个高度，保持采信。 */
+    const ct = await caiyunTarget(pl, target, cur);
+    if (ct) {
+      bd.now.elevFuse = {
+        mode: ct.useCy ? 'caiyun' : 'caiyun-lapse',
+        cand: [{ k: 'cy', v: rd(cur, 1) }, { k: 'phys', v: ct.phys }],
+        spread: rd(Math.abs(cur - ct.phys), 1),
+        pick: rd(ct.T, 1), why: '', bias: null, biasN: 0,
+      };
+      return applyDelta(bd, ct.T - cur, target, ct.baseE, {
+        regime: ct.useCy ? 'caiyun' : 'caiyun-lapse',
+        note: ct.useCy
+          ? `彩云 ${rd(cur, 1)}℃ 与低地基线推算 ${ct.phys}℃ 一致，采信`
+          : `彩云 ${rd(cur, 1)}℃ 不在 ${Math.round(target)} m 的高度上，改用低地基线 ${ct.lowT}℃（${ct.baseE} m）+ 分层直减 = ${ct.phys}℃`,
+      });
+    }
     const omV = om && isFinite(num(om.temp)) ? num(om.temp) : null;
     const gap = omV == null ? null : rd(cur - omV, 1);
     bd.now.elevFuse = {

@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const C = require('./core');
+const { ckOf } = require('./ck');
 const P = require('./providers');
 const W = require('./weather');
 const S = require('./scenic');
@@ -662,6 +663,8 @@ async function handleApi(req, res, q, rawQS) {
     const out = await S.landscapeData({
       lat: pick(q, 'lat'), lon: pick(q, 'lon'), name: pick(q, 'name'),
       elev: pick(q, 'elev'), location: pick(q, 'location'), ai: has(q, 'ai'),
+      /* 父景区名（前端点子景点时带过来）：三个「金顶」靠它分清是谁家的 */
+      parent: pick(q, 'scenic'),
     });
     return json(res, out);
   }
@@ -794,7 +797,8 @@ async function handleApi(req, res, q, rawQS) {
     /* 缓存键必须带「是不是景区」这一维：同一坐标（2 位小数 ≈1km）的城市请求与景区请求
        走的是两条口径（景区走彩云点位/山脚档，城市走华风网格），共用一个键会互相串值。
        baseElev 目前恒为 0（仍保留位，等它真有值时不至于丢维度） */
-    ck: loc + (hfKey ? '|' + hfKey : '') + (elevQ > 0 ? ':' + elevQ : '') + (baseElev ? 'b' + baseElev : '') + (isScenic ? 's' : ''),
+    /* 键统一走 ckOf：五维写全，少一维就抛错，不再手拼 */
+    ck: ckOf({ loc, elev: elevQ, scenic: isScenic, hf: hfKey, hour: null, base: baseElev }),
     name: pick(q, 'name') || undefined,
     scenic: isScenic,
     scenicName: isScenic && scenicQ !== '1' ? scenicQ : '',

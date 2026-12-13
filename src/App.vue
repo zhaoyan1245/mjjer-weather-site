@@ -172,6 +172,19 @@ const spotCache = new Map()               // 景点景观数据缓存（10 分�
    这几秒里档位条一动不动，看起来就是「高亮没反应」 */
 const tierKey = ref('')
 const tierPending = ref(false)          // 切档请求在飞：给被点的格子打待定态
+/* 口径闸门：后端把「这个温度属于哪个海拔」写在 now.elevAdj。
+   它和当前档位差超过 40 m，说明手里这份还是别的档位的结果（缓存漏维、竞态、链路漏传），
+   这时宁可在页面上标出来并屏蔽温度，也不能把山顶的 6℃ 当成山脚的读数。 */
+const elevGateMsg = computed(() => {
+  const n = now.value
+  const want = Number((lastLoc && lastLoc.elev) || 0)
+  if (!n || !(want > 0)) return ''
+  const adj = Number(n.elevAdj)
+  if (!isFinite(adj) || adj <= 0) return ''
+  if (Math.abs(adj - want) <= 40) return ''
+  return '海拔口径未对齐：当前显示的是 ' + Math.round(adj) + ' m 的结果，正在按 ' + Math.round(want) + ' m 重算'
+})
+const elevStale = computed(() => !!elevGateMsg.value)
 const locMode = ref('')                   // '' | 'gps' | 'ip'
 const locTrying = ref(false)
 const locTip = ref('正在定位并获取天气…')
@@ -215,7 +228,9 @@ function stateQS(st) {
     q.set('loc', st.loc.loc)
     if (st.loc.name) q.set('name', st.loc.name)
     if (st.loc.hf) q.set('hf', st.loc.hf)
-    if (st.loc.scenic) q.set('scenic', '1')
+    /* 子景点页要把父景区名写进地址：三个「金顶」只靠 scenic=1 分不清是谁家的，
+       刷新或分享出去就会退回「谁名字长算谁」的老毛病 */
+    if (st.loc.scenic) q.set('scenic', st.loc.scenicName || '1')
     if (st.loc.elev) q.set('elev', String(st.loc.elev))
     if (st.loc.level) q.set('lv', st.loc.level)
   }
@@ -1585,14 +1600,18 @@ onUnmounted(() => {
             <i class="sw-i"></i>
             <span>当前离线，显示的是 {{ offlineAt }} 缓存的数据；联网后会自动刷新。</span>
           </div>
+          <div v-if="elevGateMsg" class="src-warn">
+            <i class="sw-i"></i>
+            <span>{{ elevGateMsg }}</span>
+          </div>
           <NowcastBar :data="nowcast" :wet="!!(now && now.precip > 0)" />
           <WarningBar v-if="warns.length" :list="warns" />
           <div class="col col-full">
-            <ScenicPanel v-if="isScenic" :data="landscape" :loading="lsLoading" :now="now" :tier-key="tierKey" :tier-pending="tierPending" @pick="pickSpot" @tier="pickTier" @all="backToScenic" />
+            <ScenicPanel v-if="isScenic" :data="landscape" :loading="lsLoading" :now="now" :tier-key="tierKey" :tier-pending="tierPending" :elev-stale="elevStale" @pick="pickSpot" @tier="pickTier" @all="backToScenic" />
             <TripWindow v-if="isScenic" :loc="curLoc" />
           </div>
           <div class="col col-l">
-            <CurrentPanel v-if="now" :now="now" :extra="extra" />
+            <CurrentPanel v-if="now" :now="now" :extra="extra" :stale="elevStale" />
             <AnomalyNote :data="anomaly" />
             <StarCard :loc="curLoc" :now="now" />
             <AdviceCard v-if="advice" :text="advice" />

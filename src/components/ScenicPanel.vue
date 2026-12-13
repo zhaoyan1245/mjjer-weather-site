@@ -10,7 +10,9 @@ const props = defineProps({
   /* 刚点下的档位 key（optimistic）：请求回来前先用它点灯，
      否则 4~6 秒里界面还停在旧档，看起来像「点了没反应」 */
   tierKey: { type: String, default: '' },
-  tierPending: { type: Boolean, default: false }
+  tierPending: { type: Boolean, default: false },
+  /* 后端 elevAdj 与当前档位不一致：手里这份温度属于别的海拔，先别摆出来 */
+  elevStale: { type: Boolean, default: false }
 })
 const emit = defineEmits(['pick', 'all', 'tier'])
 
@@ -110,9 +112,11 @@ const tiers = computed(() => {
   const cur = Number(s.value.elev) || 0
   /* 30 m 容差：后端回的是整数，但山门估算/旧缓存会有几米漂移，
      1 m 硬判会让三档同时熄灭 */
-  const near = (v) => Math.abs(Number(v) - cur) <= 30
-  const mk = (key, label, elev, tip) => ({
-    key, label, elev, tip, on: near(elev),
+  /* 30 m 容差是为整数化后的漂移准备的；但山脚多入口只差 1~2 m
+     （三清山金沙 395、港首 397），用 30 m 会一起点灯，看起来像点错了档 */
+  const near = (v, tol = 30) => Math.abs(Number(v) - cur) <= tol
+  const mk = (key, label, elev, tip, tol) => ({
+    key, label, elev, tip, on: near(elev, tol),
     pend: props.tierPending && props.tierKey === key,
   })
   const arr = [
@@ -121,7 +125,25 @@ const tiers = computed(() => {
       ? '这个景区没有子景点高程，山腰取山顶与山脚的折中值'
       : '各景点海拔的中位数，不会被单个极端峰拉偏'),
   ]
-  if (Number(e.footElev) > 0 && Number(e.footElev) !== Number(e.summit)) {
+  /* 山脚入口：一座山可能有好几条上山的口子（三清山金沙/外双溪/港首），
+     各自海拔差几百米，气温差好几度，必须分开给，不能只留一个「山脚」。
+     以前只有一条兜底数据时，三清山把南清园 1370m 当成了山脚。 */
+  const feet = Array.isArray(e.feet) ? e.feet.filter((f) => Number(f.elev) > 0) : []
+  const TS = { srtm30: '30m 地形高程取样', manual: '人工核定', dem: 'DEM 网格推算' }
+  /* 按钮上放短名：金沙索道下站 → 金沙，柯村游客中心 → 柯村；
+     完整名字与来源放进悬停提示，省按钮宽度 */
+  const shortOf = (n) => String(n)
+    .replace(/索道下站$/, '').replace(/游客中心$/, '').replace(/游客服务中心$/, '')
+    .replace(/风景区$/, '').replace(/景区$/, '') || String(n)
+  if (feet.length) {
+    feet.forEach((f, i) => {
+      const tip = [f.name + ' ' + f.elev + 'm', TS[f.src] || '来源未标注']
+        .concat(f.note ? [f.note] : []).join(' · ')
+      const t = mk('foot:' + i, shortOf(f.name), f.elev, tip, 3)
+      t.full = f.name
+      arr.push(t)
+    })
+  } else if (Number(e.footElev) > 0 && Number(e.footElev) !== Number(e.summit)) {
     /* 山脚的可信度分四档：悬停要说清这一档是量出来的还是推出来的 */
     const FOOT_TIP = {
       gap: e.foot ? ('山门·' + e.foot.name + '（人工核定）') : '人工核定的山门',
@@ -270,7 +292,7 @@ const pairNote = computed(() => (isLake.value ? '湖面按湖面海拔取格点�
       </button>
     </div>
 
-    <div v-if="pair" class="sc-pair">
+    <div v-if="pair && !elevStale" class="sc-pair">
       <template v-if="!isLake && now.elevMode === 'delta' && now.elevBase">
         <span class="sc-pair-lo">景区基准 {{ now.elevBase }} m 实测 {{ pair.lo }}°</span>
         <i aria-hidden="true">→</i>

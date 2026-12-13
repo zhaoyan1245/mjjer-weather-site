@@ -162,5 +162,12 @@ esac
 $SSH "$HOST" "docker exec weather-node sh -c 'curl -s -o /dev/null -w \"  ✓ 容器内首页 %{http_code}\n\" http://127.0.0.1/'" </dev/null 2>&1 | grep -av Warning
 ST=$($SSH "$HOST" "docker exec weather-node node -e 'const C=require(\"/app/server/core.js\");const s=C.stateRead();console.log(JSON.stringify({q:s.quota,src:s.src}))'" </dev/null 2>/dev/null | grep -av Warning)
 say "  状态：$ST"
+
+# ---- 5. 海拔契约回归（口径自洽性，不校验绝对温度）----
+# 12-13 那次「点山脚档还是山顶温度」就是因为没有这一层：链路各自跑通，切档才炸。
+# 这里只跑三清山一组（10 秒级），全量用 node scripts/check-elev-contract.cjs。
+say ""
+say "== 海拔契约 =="
+if node scripts/check-elev-contract.cjs --quick 2>&1 | grep -E '^\s+[✓✗]|^\[elev-contract\]' | sed 's/^/  /'; then :; fi
 say ""
 say "完成。宿主机上没有写入任何代码文件。"

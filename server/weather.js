@@ -2,6 +2,7 @@
 /* 业务编排：实况包 / 双源曲线 / AI 融合 / 建议 / 对比 / 实况指标 / 预警 / 逐日图表 */
 
 const C = require('./core');
+const { ckOf } = require('./ck');
 const P = require('./providers');
 const ST = require('./scenic-temp');
 const { CFG, rd, num, int, md5, ymd } = C;
@@ -704,7 +705,8 @@ async function warning(pl) {
 /* ---------- 未来 24 小时 ---------- */
 async function hourly(pl) {
   /* v2(12-12)：景区接入彩云直采温度，键换掉，别读到旧的平移结果 */
-  const ck = 'hourly2:' + pl.loc + (Number(pl.elev) > 0 ? ':' + int(pl.elev) : '');
+  /* 逐小时键以前漏了 scenic 维：同一坐标的城市页与景区页会串用同一份小时序列 */
+  const ck = ckOf({ loc: pl.loc, elev: pl.elev, scenic: pl.scenic, hf: pl.hf, hour: null }, 'hourly2');
   const hit = C.cacheRead(ck);
   if (hit) return hit.data;
 

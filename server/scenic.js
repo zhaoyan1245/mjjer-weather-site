@@ -2,6 +2,7 @@
 /* 景区模式：景区库 / 太阳时刻 / 景观概率 / 观景结论 */
 
 const C = require('./core');
+const { ckOf } = require('./ck');
 const EF = require('./elev-foot');
 const SD = require('./scenicdb');
 const P = require('./providers');
@@ -90,10 +91,27 @@ const TABLE = Object.assign({}, BASE_TABLE, EXTRA_TABLE);
 const scenicTable = () => TABLE;
 
 /* 景区名 → 中国天气网城市代码（内置映射优先，未收录的交给在线搜索兜底） */
-/* 景区 → 山脚（名称 + 海拔），供「山脚档」判断目标海拔是不是落在山脚上 */
+/* 山脚入口统一成数组：一座山可能有好几个低海拔入口（三清山金沙/外双溪/港首），
+   只给一个「山脚」会把另外两个入口的人挡在外面。
+   老数据只有 foot 单值，这里转成一条，调用方不用分两套逻辑。 */
+function feetOf(info) {
+  if (!info) return null;
+  if (Array.isArray(info.feet) && info.feet.length) {
+    const ok = info.feet.filter((f) => f && Number(f.elev) > 0);
+    if (ok.length) return ok;
+  }
+  if (info.foot && Number(info.foot.elev) > 0) return [info.foot];
+  return null;
+}
+
+/* 景区 → 山脚（最低的那个入口），供取「山脚站」与旧接口兼容 */
 function scenicFoot(name) {
   const ctx = scenicCtx(name);
-  return (ctx && ctx.foot) ? ctx.foot : null;
+  if (!ctx) return null;
+  const f = ctx.feet && ctx.feet.length
+    ? ctx.feet.reduce((a, b) => (Number(a.elev) <= Number(b.elev) ? a : b))
+    : (ctx.foot || null);
+  return f ? { name: f.name, elev: Number(f.elev) } : null;
 }
 
 function scenicCn(name) {
@@ -175,9 +193,11 @@ function decorateSpots(info, cnIn) {
 }
 
 /* 名字 → 景区上下文（也接受子景点名） */
-function scenicCtx(name) {
+function scenicCtx(name, opt) {
   name = String(name || '').trim();
   if (!name) return null;
+  /* opt: { lat, lon, elev, hint }——子景点重名时用来裁决归属（见下面「子景点」段） */
+  const o = opt || {};
   /* 名字匹配必须「最长优先」：原来按对象顺序第一个命中就返回，
      「九华山风景区」会先撞上「华山」，整页数据都变成华山的。
      只要两边有包含关系就算候选，最后取名字最长的那一个。 */
@@ -211,6 +231,7 @@ function scenicCtx(name) {
           elev: row.elev || 0, baseElev: row.elev || 0, summit: row.elev || 0, spots: [], cn: '',
           /* 库里补了 foot_elev 之后要被真正用上，否则扫出来的山脚数据只是躺着 */
           foot: (Number(row.foot_elev) > 0 ? { name: row.foot_name || '山脚', elev: Number(row.foot_elev) } : null),
+          feet: feetOf({ feet: row.foot_elev > 0 ? [{ name: row.foot_name || '山脚', elev: Number(row.foot_elev), src: row.foot_src || '' }] : null }),
           /* 这条山脚是人工核定的（山门/索道下站）还是 DEM 推算的：
              推算值误差 ±100~300m，界面必须如实标「估」，不能冒充山门实测 */
           footEst: Number(row.foot_elev) > 0 ? String(row.foot_src || '') !== 'manual' : false,
@@ -241,15 +262,45 @@ function scenicCtx(name) {
       scenic: hit, adm: info.adm, hf: info.hf, spot: '',
       lat: rd(lat, 4), lon: rd(lon, 4), elev: info.elev, baseElev: info.elev, summit: info.elev, spots: decorateSpots(info, cnOverride(hit) || info.cn || ''), cn: cnOverride(hit) || info.cn || '',
       foot: info.foot || null,
+      feet: feetOf(info),
     };
   }
-  /* 再试子景点名（同样最长优先） */
-  let best = null;
+  /* ---------- 子景点名 ----------
+   * 这里原来是「最长优先」：`sp.name.length` 大的赢。于是
+   *   峨眉山「金顶」点进去 → 被梵净山「红云金顶」抢走（名字更长反而赢），
+   *   长白山「天池」→ 被同景区的「小天池」抢走。
+   * 重名生态也比想象复杂：TABLE 里有 3 个「金顶」（峨眉山 / 武当山 / 武功山）、2 个「南天门」。
+   * 光比长度不可能对，改成打分，按可信度依次是：
+   *   父景区命中（前端请求带 scenic=父景区名） > 坐标距离 > 精确同名 > 名字长度差 > 海拔接近。 */
+  const cands = [];
   for (const [scenic, info] of Object.entries(TABLE)) {
     for (const sp of info.spots) {
-      if (name === sp.name || sp.name.includes(name) || name.includes(sp.name)) {
-        if (!best || sp.name.length > best.sp.name.length) best = { scenic, info, sp };
+      const exact = sp.name === name;
+      const loose = !exact && (sp.name.includes(name) || name.includes(sp.name));
+      if (!exact && !loose) continue;
+      cands.push({ scenic, info, sp, exact, d: Math.abs(sp.name.length - name.length) });
+    }
+  }
+  let best = null;
+  if (cands.length) {
+    const hint = String(o.hint || '');
+    const km = (c) => {
+      const la = Number(o.lat); const lo = Number(o.lon);
+      const sla = Number(c.sp.lat); const slo = Number(c.sp.lon);
+      if (!isFinite(la) || !isFinite(lo) || !isFinite(sla) || !isFinite(slo) || !la || !lo) return null;
+      const dy = (la - sla) * 111;
+      const dx = (lo - slo) * 111 * Math.cos(la * Math.PI / 180);
+      return Math.sqrt(dx * dx + dy * dy);
+    };
+    for (const c of cands) {
+      let sc = c.exact ? 0 : 5 + c.d;
+      if (hint && (c.scenic === hint || c.scenic.indexOf(hint) >= 0 || hint.indexOf(c.scenic) >= 0)) sc -= 50;
+      const k = km(c);
+      if (k != null) sc += k / 50;                 /* 50 km 记 1 分 */
+      if (Number(o.elev) > 0 && Number(c.sp.elev) > 0) {
+        sc += Math.abs(Number(c.sp.elev) - Number(o.elev)) / 500;
       }
+      if (!best || sc < best._s) best = Object.assign({ _s: sc }, c);
     }
   }
   if (best) {
@@ -261,6 +312,7 @@ function scenicCtx(name) {
          三档会变成 1600/1000/400，真正的 1860 反倒成了「自定义」 */
       lat: sp.lat, lon: sp.lon, elev: sp.elev, baseElev: info.elev, summit: info.elev, spots: decorateSpots(info, cnOverride(scenic) || info.cn || ''), cn: cnOverride(scenic) || info.cn || '',
       foot: info.foot || null,
+      feet: feetOf(info),
     };
   }
   /* 最后一层：全国 A 级景区库（2570 条，1973 条带代表海拔）。
@@ -285,6 +337,7 @@ function scenicCtx(name) {
       lat: num(row.lat), lon: num(row.lon),
       elev: el, baseElev: ft, summit: el, spots: [], cn: '',
       foot: row.foot_name ? { name: row.foot_name, elev: ft } : null,
+      feet: feetOf({ feet: row.foot_name ? [{ name: row.foot_name, elev: ft, src: row.foot_src || '' }] : null }),
       footEst: Number(row.foot_elev) > 0 ? String(row.foot_src || '') !== 'manual' : false,
     };
   }
@@ -545,7 +598,10 @@ function buildProfile(ctx, bd, baseElev, anchor) {
   let src = num(now.temp);
   if (!isFinite(src)) src = num(now.srcTemp);
   if (!isFinite(src)) return null;
-  const base = baseElev > 0 ? baseElev : (num(ctx.elev) || 0);
+  /* src（now.temp）已被 scenic-temp 订正到「用户选中的海拔档」，剖面基准必须跟着它走，
+     否则 395 m 档的 14℃ 会被当成山顶基准，整条线凭空上移 8℃。
+     elevAdj 是 scenic-temp 写下的实际订正海拔，最可信；再退 ctx.elev / 传入值。 */
+  const base = num(now.elevAdj) > 0 ? num(now.elevAdj) : (baseElev > 0 ? baseElev : (num(ctx.elev) || 0));
 
   /* 分层直减率（冬季低海拔更缓、夜间冷池等）统一走 scenic-temp，
      剖面与主卡必须同一套算法，否则又会出现「主卡 -5.2°、剖面山顶 4°」互相打架 */
@@ -597,7 +653,14 @@ function buildProfile(ctx, bd, baseElev, anchor) {
     seen[e + '|' + name] = 1;
     pts.push({ name: String(name), elev: e, temp: at(e), kind: kind || kindOf(name, e), spot: !!spot });
   };
-  if (ctx.foot && ctx.foot.elev) add(ctx.foot.name, ctx.foot.elev, 'foot', false);
+  /* 剖面起点用最低的山脚入口：三清山有金沙 395 / 外双溪 616 / 港首 397 三条，
+     海拔轴上挤在 400 附近，画三个点只会重叠，所以取最低那条当基线；
+     另外两个入口在海拔档按钮里各自可点，气温各有各的换算 */
+  const feetList = (ctx.feet || []).filter((f) => Number(f.elev) > 0);
+  const footBase = feetList.length
+    ? feetList.reduce((x, y) => (Number(x.elev) <= Number(y.elev) ? x : y))
+    : (ctx.foot || null);
+  if (footBase && Number(footBase.elev) > 0) add(footBase.name, footBase.elev, 'foot', false);
   for (const sp of (ctx.spots || [])) add(sp.name, sp.elev, kindOf(sp.name, sp.elev), true);
   if (pts.length < 2) return null;
   pts.sort((a, b) => a.elev - b.elev);
@@ -660,7 +723,11 @@ async function landscapeData(q) {
     const pp = String(q.location).trim().split(',');
     lon = num(pp[0]); lat = num(pp[1]);
   }
-  let ctx = scenicCtx(name);
+  /* 父景区：前端点某个子景点时会带 scenic=<父景区名>（locQS 里 scenicName），
+     卦名景点（三个「金顶」）靠它才能定位；没带就靠坐标/海拔兜底 */
+  const hint = String(q.parent || q.scenic_parent || '')
+    || (q.scenic && q.scenic !== '1' && q.scenic !== 'true' ? String(q.scenic) : '');
+  let ctx = scenicCtx(name, { lat, lon, elev, hint });
   if (!ctx && lat !== null && lon !== null) {
     ctx = { scenic: name || '景区', adm: '', hf: '', spot: name, lat, lon, elev: elev || 0, summit: elev || 0, spots: [] };
   }
@@ -680,7 +747,7 @@ async function landscapeData(q) {
 
   const locStr = rd(ctx.lon, 2) + ',' + rd(ctx.lat, 2);
   const hfKey = ctx.hf || '';
-  const ck = `landscape2:${locStr}:${ctx.elev}:${ymd()}-${C.pad2(C.hourOf())}:${ctx.spot}`;
+  const ck = ckOf({ loc: locStr, elev: ctx.elev, scenic: true, hf: hfKey, hour: `${ymd()}-${C.pad2(C.hourOf())}` }, 'landscape2') + ':' + ctx.spot;
   const hit = C.cacheRead(ck);
   if (hit) {
     if (!q.ai) return hit.data;
@@ -697,8 +764,12 @@ async function landscapeData(q) {
      否则会出现「大数字 -3°、剖面山顶 5°」互相打架 */
   const bd = await W.bundle({
     loc: locStr, lat: rd(ctx.lat, 2), lon: rd(ctx.lon, 2),
-    ck: locStr + (hfKey ? '|' + hfKey : ''), hf: hfKey,
+    /* 缓存键必须带海拔档：同坐标 1817 与 395 是两套订正结果，
+       漏了这一维，点山脚档会直接复用山顶档的缓存，主卡永远是山顶温度 */
+    ck: ckOf({ loc: locStr, elev: ctx.elev, scenic: true, hf: hfKey, hour: null }), hf: hfKey,
     scenic: true, elev: int(ctx.elev), cn: ctx.cn || '',
+    /* 代表海拔要显式带过去：彩云只认坐标，切到山脚档得靠它做直减下推 */
+    tableElev: int(ctx.summit || ctx.elev),
     /* 注意：ctx.baseElev 在这套数据里其实是「景区代表海拔」（山顶），把它当基准站海拔传下去
        会让 target==base → 订正量为 0，整条剖面用山脚实测当山顶温度（汤口 12℃、山顶 4℃ 就是这么来的）。
        这里传 0，交给 scenic-temp 按「点位海拔 → OM 网格 → 200m 经验值」自行推断基准。 */
@@ -771,8 +842,18 @@ async function landscapeData(q) {
      ② 库里 foot_elev（DEM 候选应用后回填）
      ③ elev-scan 扫出来的 DEM 10 分位（±9km 网格）——全库唯一能覆盖两千多个景区的来源，
         精度只够回答「这个景区山脚大概在几百米」，所以文案一律写「推算」，不许写成山门 */
-  let footInfo = ctx.foot && ctx.foot.elev ? { name: ctx.foot.name || '山脚', elev: int(ctx.foot.elev) } : null;
-  let footSrc = footInfo ? 'gap' : '';
+  /* 山脚入口可以有多条（三清山金沙/外双溪/港首），全部下发，
+     前端一个入口一个按钮；单入口的老数据走「兜底」那条路。 */
+  const feet = (ctx.feet || []).map((f) => ({
+    name: String(f.name || '山脚'),
+    elev: int(f.elev),
+    lat: f.lat != null ? Number(f.lat) : null,
+    lon: f.lon != null ? Number(f.lon) : null,
+    src: String(f.src || 'manual'),
+    note: String(f.note || ''),
+  })).filter((f) => f.elev > 0 && f.elev < summitElev);
+  let footInfo = feet.length ? { name: feet[0].name, elev: feet[0].elev } : null;
+  let footSrc = feet.length ? 'feet' : '';
   if (!footInfo && summitElev > 150) {
     const d = EF.footOf(ctx.scenic);
     /* DEM 可信的前提是「网格最高点确实是这座山」：扫描盒以景区坐标为中心 ±9km，
@@ -785,6 +866,11 @@ async function landscapeData(q) {
       footInfo = { name: '山脚·推算', elev: int(d.foot) };
       footSrc = 'dem';
     }
+  }
+  /* 多入口时「山脚」基准取最低的那个：高差算得最保守，剖面也覆盖得到 */
+  if (feet.length) {
+    const lo = feet.reduce((a, b) => (a.elev <= b.elev ? a : b));
+    footInfo = { name: lo.name, elev: lo.elev };
   }
   const footE0 = footInfo ? int(footInfo.elev) : int(lowElev);
   /* 山腰必须严格落在（山脚, 山顶）之间，否则前端按海拔去重就会少一格：
@@ -803,9 +889,11 @@ async function landscapeData(q) {
     median: int(midElev),
     low: int(lowElev),
     foot: footInfo,
+    /* 全部入口：前端逐个出按钮，入口名就是按钮名（金沙 / 外双溪 / 港首） */
+    feet,
     /* 山脚可用性：有山门用山门；没有就用最低景点或 DEM 推算，并如实声明 */
     footElev: footInfo ? int(footInfo.elev) : int(lowElev),
-    footEst: footSrc !== 'gap',                   // 只有人工核定山门才算「实」
+    footEst: !feet.length && footSrc !== 'gap',   // 只有人工核定/地形取样才算「实」
     /* gap=人工核定山门 / db=库 foot_elev / dem=DEM 网格推算 / est=景区内最低景点估算 */
     footSrc: footSrc || (footInfo ? 'db' : 'est'),
     gap: gapAll,
@@ -832,7 +920,11 @@ async function landscapeData(q) {
     water,
     ai: text,
     now: { temp: nowObj.temp, text: nowObj.text || '' },
-    profile: buildProfile(ctx, bd, ctx.elev || ctx.baseElev, profAnchor),
+    /* 剖面基准必须钉在「代表海拔」上：bd.now.temp 是山顶/景区站的实况，
+       不随海拔档切换而变（实测 elev=395 与 1819 拿到的都是同一个山顶值）。
+       以前这里传 ctx.elev，档位一换，同一条 6.1℃ 就被贴到 395m 上，
+       整条剖面下移 7.9℃，金沙显示 6.1℃、玉京峰 -1.8℃——纯粹是基准错位。 */
+    profile: buildProfile(ctx, bd, summitElev, profAnchor),
     source: bd.source || '',
   };
   /* 湖泊页顺带把最新的湖温周报带出去：一份 1KB 的 JSON，读一次文件比前端多发一个请求省事。

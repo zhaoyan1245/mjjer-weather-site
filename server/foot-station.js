@@ -66,7 +66,11 @@ function loadAll() {
   return Object.assign({}, DEFAULTS, extra);
 }
 
-/* 名字 → 配置。先精确、再别名、最后双向包含（防「黄山风景区」与「黄山」这种差后缀） */
+/* 名字 → 配置。精确 → 别名 → 前后缀。
+ *
+ * 这里原来用的是「双向任意包含」，于是「九华山风景区」命中了「华山」（'九华山风景区'.indexOf('华山')===1），
+ * 九华山的山脚档一直拿陕西华阴站的 3.2℃ 往下推，报出 4.9℃——海拔差 1300 m 的两档只差 0.3℃。
+ * 中文山名里带「九华」「南华」「北华」这种修饰字太常见，任意包含不能用，只认首尾。 */
 function get(name) {
   const q = String(name || '').trim();
   if (!q) return null;
@@ -75,9 +79,8 @@ function get(name) {
   if (ALIAS[q] && all[ALIAS[q]]) return Object.assign({ key: ALIAS[q] }, all[ALIAS[q]]);
   let best = '', bestLen = 0;
   for (const k of Object.keys(all)) {
-    if (k.indexOf(q) >= 0 || q.indexOf(k) >= 0) {
-      if (k.length > bestLen) { best = k; bestLen = k.length; }
-    }
+    const hit = k.startsWith(q) || k.endsWith(q) || q.startsWith(k) || q.endsWith(k);
+    if (hit && k.length > bestLen) { best = k; bestLen = k.length; }
   }
   return best ? Object.assign({ key: best }, all[best]) : null;
 }
