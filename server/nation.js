@@ -2,8 +2,8 @@
 /* 全国天气格点：给「全国」页做热力底图
    数据源 Open-Meteo 批量接口（零额度），2.5° 网格覆盖 73~133E / 18~53N，
    一次抓气温、降水、云量三个字段。
-   19 行 × 31 列 = 589 点 —— Open-Meteo 免费档按「每个 location 算一次调用」计费，
-   上限 600 次/分钟、10000 次/天，所以单次抓取压到 375 点、串行发出；
+   15 行 × 25 列 = 375 点（2.5° 一格，纬度 53→18、经度 73→133）—— Open-Meteo 免费档
+   按「每个 location 算一次调用」计费，上限 600 次/分钟、10000 次/天，所以串行发出；
    缓存 4 小时 15 分（TTL 15300s），配合 scheduler 每 4 小时预热一次，
    日常用户几乎都命中缓存；12 次/天 × 375 点 ≈ 4500 次调用，远低于 10000/天 上限。 */
 const fs = require('fs');
@@ -15,18 +15,21 @@ const LAT1 = 53;
 const LON0 = 73;
 const LON1 = 133;
 const STEP = 2.5;
-const ROWS = Math.round((LAT1 - LAT0) / STEP) + 1;      /* 19 */
-const COLS = Math.round((LON1 - LON0) / STEP) + 1;      /* 31 */
+const ROWS = Math.round((LAT1 - LAT0) / STEP) + 1;      /* 15 */
+const COLS = Math.round((LON1 - LON0) / STEP) + 1;      /* 25 */
 
 const BATCH = 100;      /* 100 个 location/请求，接口上限 */
 const RETRY = 3;
-const TTL = 15300;      /* 4 小时 15 分。格点 19×31=589 个坐标，Open-Meteo 按坐标计额度，
-                           免费档 1 万次/天，2 小时一轮就吃掉 7000+，必须压到 4 小时（约 3500/天） */
+const TTL = 15300;      /* 4 小时 15 分。格点 15×25=375 个坐标，Open-Meteo 按坐标计额度，
+                           免费档 1 万次/天，2 小时一轮就吃掉 4500+，压到 4 小时约 2250/天 */
 
 /* 这份缓存不吃 core 的构建指纹：指纹把 server 下所有 .js 的 mtime 都算进去，
    后端一改代码全国格点就整份作废，用户就得重新等一次抓取。
    格点数据结构是固定的（数组），用自带 schema 版本号即可。 */
-const SCHEMA = 4;   /* 4：加了 10 米风速，天气地图的风速图层要用 */
+const SCHEMA = 7;   /* 7：帧里加 snowfall/cloud_cover，全国图降雪、云量也要能播时间轴；
+                           6：加 windDir（10 米风向）；
+                           5：加 hourly 预报帧（气温/降水/风速各 12 小时），天气地图要能播放 */
+const HOURS = 12;   /* 动画帧数：now + 未来 11 小时。多点一小时只多数组长度，不多计额度 */
 const CACHE_FILE = path.join(C.CACHE_DIR, 'nation-grid.json');
 const MIN_GAP = 600000;      /* 普通请求触发抓取的最小间隔 10 分钟 */
 const FORCE_GAP = 300000;    /* 手动「刷新」的最小间隔 5 分钟 */
@@ -72,7 +75,9 @@ async function batchFetch(pts, tryNo) {
   if (!C.srcEnabled('openmeteo')) return null;
   const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat +
     '&longitude=' + lon +
-    '&current=temperature_2m,precipitation,rain,snowfall,cloud_cover,wind_speed_10m&daily=snowfall_sum&timezone=UTC&forecast_days=1';
+    '&current=temperature_2m,precipitation,rain,snowfall,cloud_cover,wind_speed_10m,wind_direction_10m' +
+    '&hourly=temperature_2m,precipitation,wind_speed_10m,snowfall,cloud_cover&forecast_hours=' + HOURS +
+    '&daily=snowfall_sum&timezone=UTC&forecast_days=1';
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 25000);
   try {
@@ -133,6 +138,23 @@ async function build(force) {
   const snowDay = new Array(all.length).fill(null);   /* 今日累计降雪，比当前时刻更有参考价值 */
   const cloud = new Array(all.length).fill(null);
   const wind = new Array(all.length).fill(null);   /* 10 米风速 m/s，天气地图的风速图层用 */
+  /* 风向（度，气象定义：风从哪个方向吹来）。同一次请求多要一个变量不加额度，
+     全国图的云层飘动、雨丝倾斜都靠它 */
+  const windDir = new Array(all.length).fill(null);
+
+  /* 预报帧：每帧一个与格点同长的数组，动画就是换帧换色斑。
+     只用 hourly（同一次请求里带回来），不额外增加任何调用次数 */
+  const frames = [];
+  for (let h = 0; h < HOURS; h++) {
+    frames.push({
+      temp: new Array(all.length).fill(null),
+      precip: new Array(all.length).fill(null),
+      wind: new Array(all.length).fill(null),
+      snow: new Array(all.length).fill(null),
+      cloud: new Array(all.length).fill(null),
+    });
+  }
+  let hours = null;
 
   /* 串行发出：免费档按 location 计调用，并发只会更快撞 429 */
   for (let my = 0; my < chunks.length; my++) {
@@ -151,6 +173,26 @@ async function build(force) {
       if (ds && ds[0] != null) snowDay[at] = Math.round(ds[0] * 10) / 10;
       if (cur.cloud_cover != null) cloud[at] = Math.round(cur.cloud_cover);
       if (cur.wind_speed_10m != null) wind[at] = Math.round(cur.wind_speed_10m * 10) / 10;
+      if (cur.wind_direction_10m != null) windDir[at] = Math.round(cur.wind_direction_10m);
+
+      const hy = arr[k].hourly;
+      if (hy) {
+        if (!hours && Array.isArray(hy.time)) hours = hy.time;
+        for (let h = 0; h < HOURS; h++) {
+          const f = frames[h];
+          if (!f) break;
+          const tv = hy.temperature_2m && hy.temperature_2m[h];
+          const pv = hy.precipitation && hy.precipitation[h];
+          const wv = hy.wind_speed_10m && hy.wind_speed_10m[h];
+          const sv = hy.snowfall && hy.snowfall[h];
+          const cv2 = hy.cloud_cover && hy.cloud_cover[h];
+          if (tv != null) f.temp[at] = Math.round(tv * 10) / 10;
+          if (pv != null) f.precip[at] = Math.round(pv * 10) / 10;
+          if (wv != null) f.wind[at] = Math.round(wv * 10) / 10;
+          if (sv != null) f.snow[at] = Math.round(sv * 10) / 10;
+          if (cv2 != null) f.cloud[at] = Math.round(cv2);
+        }
+      }
     }
     if (my < chunks.length - 1) await new Promise((res) => setTimeout(res, 120));
   }
@@ -172,9 +214,13 @@ async function build(force) {
     snowDay,
     cloud,
     wind,
+    windDir,
     ok: okCount,
     total: all.length,
     t: Date.now(),
+    /* 动画帧：hours 是 UTC 时刻（秒），frames[h] 与上面同名的场结构一致 */
+    hours: hours || null,
+    frames: frames.some((f) => f.temp.some((v) => v != null)) ? frames : null,
   };
   /* 补齐了缓存 2 小时；缺一部分只缓存 3 分钟，让下一次刷新尽快补齐 */
   const full = okCount >= all.length * 0.98;
@@ -240,4 +286,4 @@ function quotaBlocked() {
   return Date.now() < dailyBlockUntil ? Math.round((dailyBlockUntil - Date.now()) / 1000) : 0;
 }
 
-module.exports = { build, get, warm, refreshInBackground, cacheTtl, quotaBlocked, ROWS, COLS };
+module.exports = { build, get, warm, refreshInBackground, cacheTtl, quotaBlocked, ROWS, COLS, TTL };

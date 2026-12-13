@@ -142,7 +142,7 @@ docker compose up -d
 
 ### 部署工具与异地备份
 
-- 部署：根目录 `deploy.sh`（后端，md5 双向核对后重启）、`scripts/upload_ui.py`（前端 dist 同步）；免密 ssh/scp 封装在 `tools/vps.sh`、`tools/scp.sh`，容器内跑 js 用 `tools/vps-runjs.sh`。主机与密码只从仓库外的 `~/.wx-deploy.env` 读，脚本里不留明文。
+- 部署：只跑根目录 `deploy.sh`（构建前端 → tar 流打镜像 → 重建容器 → md5 逐文件核对）；`scripts/upload_ui.py` 已退化成它的封装；免密 ssh/scp 封装在 `tools/vps.sh`、`tools/scp.sh`，容器内跑 js 用 `tools/vps-runjs.sh`。主机与密码只从仓库外的 `~/.wx-deploy.env` 读，脚本里不留明文。
 - 云主机会话结束后文件可能丢失，这套部署脚本在香港 VPS `/opt/weather-node/tools/`、`/opt/weather-node/scripts/` 和 `/opt/weather-node/deploy.sh` 留有一份备份，云环境重置后从这里取回即可。
 
 ## 环境变量
@@ -287,7 +287,7 @@ public/                 静态资源（构建产物拷进来）
 scripts/                一次性与可复用脚本
 ├── build_pinyin.py     生成拼音索引库（pypinyin，含多音字覆盖表）
 ├── earthdata_renew.py  Earthdata token 自检与续期
-├── upload_ui.py        前端产物同步（带旧 assets 归档）
+├── upload_ui.py        前端上线入口（deploy.sh 的薄封装）
 └── …
 
 Dockerfile              镜像配方（node:22-alpine + Python 3 + pypinyin + curl）
@@ -568,7 +568,7 @@ RUN apk add --no-cache python3 py3-pip tzdata curl \
 
 **关于 Earthdata**：`scripts/earthdata_renew.py` 只用标准库（`urllib`、`base64`、`json`），不需要 `requests`，所以不用额外装包。湖泊模块不出数据时，先看 `EARTHDATA_USER` / `EARTHDATA_PASS` 有没有配，再跑一次后台的「立即自检」看日志。
 
-**在容器里探测外部接口**：需要临时验证某个天气源/第三方接口时，直接进容器跑，不必在宿主机装工具。容器内现成三种手段——Node 22 自带全局 `fetch`、Python 标准库 `urllib`、以及刚装的 `curl`；脚本文件放到可写的 `/data` 目录再执行（`server/ public/ scripts/ mcp/` 挂载都是只读）。容器内存上限 384M、CPU 1 核，大批量扫描别堆高并发，结果分批落 `/data` 再回捞。Python 侧缺第三方库时优先用 `/opt/mcp-venv` 里的 `httpx`；确需新装系统包，长期依赖要写进上面的 `Dockerfile`，否则重建镜像后会丢。
+**在容器里探测外部接口**：需要临时验证某个天气源/第三方接口时，直接进容器跑，不必在宿主机装工具。容器内现成三种手段——Node 22 自带全局 `fetch`、Python 标准库 `urllib`、以及刚装的 `curl`；临时脚本写到可写的 `/data`（容器里只有 `/data` 是可写的，`/app/server`、`/app/public`、`/app/scripts`、`/app/mcp` 都在镜像里）。容器内存上限 384M、CPU 1 核，大批量扫描别堆高并发，结果分批落 `/data` 再回捞。Python 侧缺第三方库时优先用 `/opt/mcp-venv` 里的 `httpx`；确需新装系统包，长期依赖要写进上面的 `Dockerfile`，否则重建镜像后会丢。
 
 **镜像自带构建清单**：
 
@@ -581,22 +581,63 @@ docker exec weather-node cat /opt/buildinfo/Dockerfile     # 当时用的配方
 
 ## 部署
 
-目标机（香港 VPS，2C4G）上只有一个容器：
+目标机（香港 VPS，2C4G）上只有一个容器，**代码在镜像里，数据在 Docker 卷里，宿主机不留业务目录**：
 
 ```bash
-# 代码与数据都在宿主机
-/opt/weather-node/
+/opt/weather-node/          # 只是构建上下文，不是运行时依赖
+├── Dockerfile
 ├── docker-compose.yml
-├── .env                 # 密钥
-├── server/              # 挂载进容器 /app/server:ro
-├── public/              # 挂载进容器 /app/public:ro
-└── data/                # 挂载进容器 /data（缓存、订阅、看板、用量、访客）
+├── .env                    # 密钥（运行时 env_file 注入，不进镜像）
+├── server/ public/ scripts/ mcp/   # COPY 进镜像 /app/ 下
+└── data/                   # 迁移后仅作冷备，运行时不再读写
 ```
 
-发版分两种：
+- **镜像 `weather-node:22py`**：Node 22 + Python 3 + pypinyin + curl + 全部代码（`/app/server`、`/app/public`、`/app/scripts`、`/app/mcp`）
+- **卷 `weather-data` → `/data`**：用量账本、访客、最近访问、格点缓存、雷达瓦片缓存（`/data/radar`，上限 400MB、6 小时过期）
 
-- **只改前端或 `server/`**：本地 `npm run build` → 把 `dist/` 同步进 `public/` → `docker restart weather-node`。`server/` 是只读挂载，改完重启即可生效，不用重建镜像
-- **改了 `Dockerfile` / 系统依赖**：`sh rebuild.sh` 重建镜像。`node_modules` 和 pip 包都在镜像里，重建后容器内自带 Python 3、pypinyin 与 curl
+发版只有一条路：**改代码 → 重建镜像 → 重建容器**。
+
+- 后端：`./deploy.sh [文件…]`，先逐文件 md5 核对，再 `docker build` + `docker compose up -d --force-recreate`
+- 前端也一起走 `./deploy.sh`（会先 `npm run build`，把 dist/ 当 public/ 打进镜像）
+- 只改 `Dockerfile` / 系统依赖：`sh rebuild.sh`
+
+`server/`、`public/` 不再挂载，所以**改宿主机目录里的文件再 `docker restart` 是无效的**（那个目录已经不在容器的文件系统里）。
+反过来，**写进容器里的文件能扛住 restart**——容器可写层随 restart 一起保留，只有重建容器才会丢。两条路按需选：
+
+```bash
+./hotfix.sh server/radar.js        # 热修：tar 流直接 docker cp 进容器 + 重启，几秒生效
+./hotfix.sh --diff                 # 比对容器 /app 与本地仓库（判断线上被热修过没固化）
+./deploy.sh                        # 正式：重建镜像 + 强制重建容器，固化改动
+```
+
+热修的改动只在当前容器内有效，重建容器就回到镜像版本；宿主机上不存代码，热修完记得跑一次 `./deploy.sh` 固化，否则下次发布会把热修覆盖掉。
+
+### 每日备份的第二副本
+
+`/data/backup`（容器内，每日 03:30 生成、留 7 份）由宿主机 cron `40 4 * * *` 拉到 `/opt/weather-bak`：
+
+- 容器在跑走 `docker cp`；容器停了就直接读卷目录 `/var/lib/docker/volumes/weather-data/_data/backup`，容器挂了也能抢救
+- 主机侧再按日期留 7 个快照（`/opt/weather-bak/snap/YYYYMMDD`）
+- 日志 `/var/log/wx-backup-pull.log`，超过 1MB 自动轮转
+- 手动跑：`sh /usr/local/bin/wx-backup-pull.sh`（仓库源文件 `tools/wx-backup-pull.sh`）
+
+### 迁移到另一台机器
+
+```bash
+# 旧机
+docker save weather-node:22py | gzip > wx-image.tgz
+docker run --rm -v weather-data:/d -v "$PWD":/out node:22-alpine \
+  tar czf /out/wx-data.tgz -C /d .
+
+# 新机（放好 .env 后）
+gunzip -c wx-image.tgz | docker load
+docker volume create weather-data
+docker run --rm -v weather-data:/d -v "$PWD":/in node:22-alpine \
+  tar xzf /in/wx-data.tgz -C /d
+docker compose up -d
+```
+
+`.env` 单独拷，不进镜像也不进卷；镜像与卷一起搬就是完整站点。
 
 改 `.env` 才需要 `docker compose up -d`。容器端口不对公网，只绑 `127.0.0.1`，外面交给 1Panel / OpenResty / Caddy 之类反代并加 TLS。
 

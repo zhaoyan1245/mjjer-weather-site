@@ -7,7 +7,7 @@ echo "[1/4] 构建镜像 weather-node:22py"
 # compose 里 weather-node 只引用镜像、不带 build 段（避免 up 时用错版本），所以这里直接 docker build
 docker build -t weather-node:22py .
 echo "[2/4] 重建容器"
-docker compose up -d weather-node
+docker compose up -d --force-recreate weather-node
 echo "[3/4] 自检运行时"
 sleep 4
 docker exec weather-node python3 --version

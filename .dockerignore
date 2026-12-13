@@ -1,10 +1,9 @@
-# 只构建运行时，代码全部靠 volume 挂载；不把这些塞进 context
+# 代码现在进镜像（server/public/scripts/mcp），只有这些不该进 context
 data
-public
-server
-scripts
-mcp
 .env
 *.bak*
 .legacy
 .assets-bak
+.deploy-bak
+.buildinfo
+server/.wxcache

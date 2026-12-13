@@ -2,7 +2,7 @@
 /* 最近访问：顶栏右侧一个历史按钮 + 悬浮面板。
    和收藏菜单同一套弹层交互：点空白 / Esc / 滚动收起，窄屏铺满、宽屏贴按钮右下。
    这里只列历史轨迹，不额外拉天气（省接口额度）；点行即切换，右侧 × 移除，底部可一键清空。 */
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -20,10 +20,28 @@ function place() {
   const r = btn.getBoundingClientRect()
   const host = box.value.getBoundingClientRect()
   const vw = window.innerWidth
-  const w = vw < 560 ? vw - 24 : 282
-  const vLeft = Math.min(Math.max(12, r.right - w), vw - 12 - w)
+  const w = vw < 560 ? Math.max(200, vw - 24) : 282
+  const vLeft = Math.min(Math.max(12, r.right - w), Math.max(12, vw - 12 - w))
   pos.value = { left: Math.round(vLeft - host.left) + 'px', width: Math.round(w) + 'px' }
 }
+/* 打开时必须先摆位置：以前只有 resize 才调 place()，首帧 left 是空的，
+   面板就按静态位置贴在按钮右边一路顶出屏幕（360px 宽的手机上右缘跑到 481px） */
+async function openNow() {
+  place()
+  await nextTick()
+  /* 兜底再校一次真实矩形：祖先带 transform/缩放时，getBoundingClientRect
+     和绝对定位的坐标系不是同一套，算式再对也会偏 */
+  const pop = box.value && box.value.querySelector('.rm-pop')
+  if (!pop) return
+  const r = pop.getBoundingClientRect()
+  const vw = window.innerWidth
+  let dx = 0
+  if (r.right > vw - 12) dx = vw - 12 - r.right
+  if (r.left + dx < 12) dx = 12 - r.left
+  if (dx) pos.value = Object.assign({}, pos.value, { left: Math.round((parseFloat(pos.value.left) || 0) + dx) + 'px' })
+}
+watch(open, (v) => { if (v) openNow() })
+
 function onScroll() { if (open.value) open.value = false }
 function onResize() { if (open.value) place() }
 

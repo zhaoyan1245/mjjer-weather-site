@@ -18,3 +18,14 @@ WORKDIR /app
 # 真正防丢的是 git 仓库里的同名文件（本地 + 以后推远端）。
 COPY Dockerfile docker-compose.yml /opt/buildinfo/
 RUN echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /opt/buildinfo/BUILD.txt
+
+# 代码全部烘进镜像：镜像自带可运行的一套，换机器只要 docker save/load + 一个数据卷，
+# 不再依赖宿主机 /opt/weather-node 下的那几个目录挂没挂对。
+# 运行时数据（用量账本、历史、最近访问、雷达瓦片缓存）不进镜像，走 /data 数据卷。
+COPY server ./server
+COPY public ./public
+COPY scripts ./scripts
+COPY mcp ./mcp
+RUN mkdir -p /data/cache
+
+EXPOSE 80

@@ -44,7 +44,7 @@
 
 
 /* ================= 雷达时间轴 + 淡入 ================= */
-.rz-fade{transition:opacity .5s linear!important}
+.rz-fade{transition:none!important}
 .mscrub{position:absolute;left:10px;right:10px;bottom:42px;z-index:6;pointer-events:auto}
 .mslider{-webkit-appearance:none;appearance:none;width:100%;height:3px;border-radius:3px;outline:none;cursor:pointer;
   background:linear-gradient(90deg,rgba(255,255,255,.92) var(--p),rgba(255,255,255,.26) var(--p))}
@@ -55,7 +55,13 @@
   font-variant-numeric:tabular-nums;letter-spacing:.2px;text-shadow:0 1px 3px rgba(0,0,0,.5)}
 .mapctl .fc{font-style:normal;font-size:8px;margin-left:5px;padding:1px 3px;border-radius:3px;
   background:rgba(255,209,102,.92);color:#3a2a00;vertical-align:1px}
-@media(max-width:520px){ .mscrub{bottom:32px} }
+/* 窄屏：底部按钮条与时间轴原来都贴着底边，360px 宽度下直接叠在一起。
+   时间轴抬到按钮条上方一行，色带图例在这个宽度下没地方放，先收起来 */
+@media(max-width:520px){
+  .mscrub{bottom:46px}
+  .mapctl{bottom:6px}
+  .mapbox .mlegend{display:none}
+}
 
 .about-quota{padding:12px 14px;border-radius:12px;background:rgba(255,209,102,.1);
   border:1px solid rgba(255,209,102,.28);font-size:13px;line-height:1.85}

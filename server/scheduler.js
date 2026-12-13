@@ -11,6 +11,7 @@
      scenic-import 每半小时     4A 命中数据入库 + 补海拔（无新增跳过）
      backup        每天 03:30   备份景区库、订阅密文、限流状态、账本，留 7 份
      nation-grid   每 4 小时     全国天气格点预热（TTL 15300s，到期前 15 分钟续上）
+     radar-warm    每 10 分钟    雷达瓦片帧切换预热（新 hash 一到就灌热点坐标 + 全国基线）
      morning-brief 每天 07:00   给已确认订阅发「今天怎么样」早安简报（单独 CAP 40 封/天）
      hf-probe      每 25 分钟   华风爱科巡检：只在熔断/有失败时探测，可用即自动切回（额度友好）
      cn-probe      每 30 分钟   中国天气网景区站巡检：站号失效/退化成城区站时后台标黄，避免静默降级
@@ -49,6 +50,7 @@ const JOBS = [
   { name: 'elev-scan', label: '山名景区海拔量级筛查（每小时一批，结果落 /data）', cron: '7 * * * *', mod: require('./jobs/elev-scan') },
   /* 23 分跑，与 cn-probe(7/47)、elev-scan(7) 错开；一小时一采，一天 24 个样本够算日极值 */
   { name: 'peak-log', label: '山顶站实况采样（账本的山头真值）', cron: '23 * * * *', mod: require('./jobs/peak-log') },
+  { name: 'radar-warm', label: '雷达帧切换预热（每 10 分钟，对齐 RainViewer 换帧）', cron: '2-59/10 * * * *', mod: require('./jobs/radar-warm') },
   { name: 'tier-check', label: '三档海拔回归（每天 07:20，点档后 summit 必须恒定）', cron: '20 7 * * *', mod: require('./jobs/tier-check') },
 ];
 

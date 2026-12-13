@@ -6,6 +6,10 @@ const path = require('path');
 const C = require('../core');
 
 const DIR = path.join(C.CACHE_DIR, 'backup');
+/* 宿主机那一份：/data 在 Docker 命名卷里，`docker compose down -v`、卷损坏、整机重装
+   都会把它连同备份一起带走。所以再往宿主机的绑定目录镜像一份，两边各自保留 7 天。
+   目录不存在（新机器还没挂）就跳过，不影响容器内那份。 */
+const HOST_DIR = process.env.BACKUP_HOST_DIR || '/backup';
 const KEEP = 7;
 
 const TARGETS = [
@@ -53,13 +57,10 @@ function lakeCheckpoint() {
   } catch (e) { /* node:sqlite 不可用或库损坏：交给 -wal 兜底 */ }
 }
 
-function run() {
-  fs.mkdirSync(DIR, { recursive: true });
-  lakeCheckpoint();
-  const tag = ymd();
+function snapshot(dir, tag) {
+  fs.mkdirSync(dir, { recursive: true });
   let done = 0;
   let bytes = 0;
-
   for (const [name, alias] of TARGETS) {
     const src = path.join(C.CACHE_DIR, name);
     if (!fs.existsSync(src)) continue;
@@ -69,31 +70,55 @@ function run() {
         : /\.db-wal$/.test(name) ? '.db-wal'
           : /\.json$/.test(name) ? '.json'
             : '.sqlite';
-    const dst = path.join(DIR, `${alias}-${tag}${ext}`);
+    const dst = path.join(dir, `${alias}-${tag}${ext}`);
     try {
       copyRec(src, dst);
       done++;
       if (fs.existsSync(dst) && fs.statSync(dst).isFile()) bytes += fs.statSync(dst).size;
     } catch (e) {
-      return `ERR ${name}: ${e.message}`;
+      return { err: `ERR ${name}: ${e.message}`, done, bytes, tags: 0 };
     }
   }
 
   /* 只留最近 7 个日期 */
   let tags = [];
   try {
-    tags = Array.from(new Set(fs.readdirSync(DIR).map((f) => (f.match(/-(\d{8})/) || [])[1]).filter(Boolean))).sort();
+    tags = Array.from(new Set(fs.readdirSync(dir).map((f) => (f.match(/-(\d{8})/) || [])[1]).filter(Boolean))).sort();
   } catch (e) {}
   while (tags.length > KEEP) {
     const old = tags.shift();
-    for (const f of fs.readdirSync(DIR)) {
+    for (const f of fs.readdirSync(dir)) {
       if (f.indexOf('-' + old) > 0) {
-        try { fs.rmSync(path.join(DIR, f), { recursive: true, force: true }); } catch (e) {}
+        try { fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch (e) {}
       }
     }
   }
+  return { err: '', done, bytes, tags: tags.length };
+}
 
-  return `files=${done} size=${(bytes / 1024).toFixed(0)}KB keep=${Math.min(tags.length, KEEP)}`;
+function hostWritable() {
+  try {
+    fs.mkdirSync(HOST_DIR, { recursive: true });
+    fs.accessSync(HOST_DIR, fs.constants.W_OK);
+    return true;
+  } catch (e) { return false; }
+}
+
+function run() {
+  lakeCheckpoint();
+  const tag = ymd();
+
+  const main = snapshot(DIR, tag);
+  if (main.err) return main.err;
+
+  /* 宿主机那份：失败只记一笔，不影响容器内这份的结果 */
+  let hostNote = 'skip';
+  if (HOST_DIR !== DIR && hostWritable()) {
+    const alt = snapshot(HOST_DIR, tag);
+    hostNote = alt.err ? 'fail' : 'ok';
+  }
+
+  return `files=${main.done} size=${(main.bytes / 1024).toFixed(0)}KB keep=${Math.min(main.tags, KEEP)} host=${hostNote}`;
 }
 
 module.exports = { run };

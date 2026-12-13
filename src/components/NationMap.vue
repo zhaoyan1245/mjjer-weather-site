@@ -14,8 +14,10 @@ const emit = defineEmits(['close', 'pick'])
 
 const LAYERS = {
   temp: { name: '气温', unit: '℃', op: 0.86, stops: [-30, -20, -10, 0, 10, 20, 30, 40] },
-  rain: { name: '降雨', unit: 'mm/h', op: 0.9, stops: [0, 0.2, 1, 3, 6, 12] },
-  snow: { name: '降雪', unit: 'cm/天', op: 0.9, stops: [0, 1, 2, 4, 8, 15] },
+  /* stops 同时决定「色带上下限」和「图例刻度」，不要再在 rgbaOf 里写第二套区间 */
+  rain: { name: '降雨', unit: 'mm/h', op: 0.9, stops: [0.1, 0.5, 1, 2, 4, 8, 12] },
+  /* 帧里是 Open-Meteo 的 snowfall，单位 cm/h（不是日累计），标错单位会让人按天算 */ 
+  snow: { name: '降雪', unit: 'cm/h', op: 0.9, stops: [0.2, 1, 2, 4, 8, 15] },
   cloud: { name: '云量', unit: '%', op: 0.62, stops: [0, 25, 50, 75, 100] },
 }
 
@@ -81,18 +83,28 @@ function ramp(colors, v, lo, hi, alpha) {
   return [c[0], c[1], c[2], alpha]
 }
 
+const COLORS_OF = { temp: TEMP_COLORS, rain: RAIN_COLORS, snow: SNOW_COLORS, cloud: CLOUD_COLORS }
+const ALPHA_OF = { temp: 255, rain: 240, snow: 240, cloud: 210 }
+
+/* 色带区间直接取 stops 的首尾：图例写什么，颜色就映射到什么，
+   以前 rgbaOf 里另写 (0.05,8) / (0.1,12)，图例写 0~12、颜色 8 以上全同色 */
 function rgbaOf(key, v) {
   if (v == null) return [0, 0, 0, 0]
-  if (key === 'temp') return ramp(TEMP_COLORS, v, -30, 40, 255)
-  if (key === 'rain') {
-    if (v <= 0.02) return [0, 0, 0, 0]
-    return ramp(RAIN_COLORS, v, 0.05, 8, 240)
+  const st = LAYERS[key].stops
+  const lo = st[0]
+  const hi = st[st.length - 1]
+  /* 雨雪是「累积量」，低于图例下限就是没有，给透明；气温不能这样处理，
+     零下 30 度以下仍是真实气温，交给 ramp 压在最低色 */
+  if (key === 'rain' || key === 'snow') {
+    if (v < lo) return [0, 0, 0, 0]
+    /* 低值淡入：格点是 2.5° 的方块，双线性插值在「有值格点挨着空值」的地方
+       会切出一条硬边，看上去像贴了几块蓝胶带。0.1~0.6 mm/h 这段按比例压透明，
+       边界就化开了，图例色带本身不变 */
+    const fa = key === 'rain' ? 0.6 : 0.5
+    const k = Math.min(1, v / fa)
+    return ramp(COLORS_OF[key], v, lo, hi, Math.round(ALPHA_OF[key] * k))
   }
-  if (key === 'snow') {
-    if (v <= 0.05) return [0, 0, 0, 0]
-    return ramp(SNOW_COLORS, v, 0.1, 12, 240)
-  }
-  return ramp(CLOUD_COLORS, v, 0, 100, 210)
+  return ramp(COLORS_OF[key], v, lo, hi, ALPHA_OF[key])
 }
 
 const stops = computed(() => LAYERS[layer.value].stops)
@@ -101,8 +113,6 @@ const legendCss = computed(() => {
     : layer.value === 'snow' ? SNOW_COLORS : CLOUD_COLORS
   return 'linear-gradient(90deg,' + cs.map((c) => `rgb(${c[0]},${c[1]},${c[2]})`).join(',') + ')'
 })
-const legendMin = computed(() => stops.value[0])
-const legendMax = computed(() => stops.value[stops.value.length - 1])
 const unit = computed(() => LAYERS[layer.value].unit)
 /* 服务端返的是过期缓存时置真（stale-while-revalidate），meta 里标出来 */
 const stale = ref(false)
@@ -114,7 +124,9 @@ const metaText = computed(() => {
   const t = new Date(d.t)
   const hh = String(t.getHours()).padStart(2, '0')
   const mm = String(t.getMinutes()).padStart(2, '0')
-  const tag = stale.value ? ' · 缓存数据，正在后台更新' : ' · 2 小时更新'
+  /* TTL 由接口下发（nation.js 的 TTL），文案跟着真实缓存周期走，别再硬编码 */
+  const ttlH = d.ttl ? Math.round((d.ttl / 3600) * 10) / 10 : 0
+  const tag = stale.value ? ' · 缓存，后台更新中' : (ttlH ? ` · 约 ${ttlH} 小时更新` : '')
   return `${d.rows}×${d.cols} 格点 · ${d.step}° 分辨率 · ${hh}:${mm} 抓取${tag}`
 })
 
@@ -132,10 +144,15 @@ async function load(force, silent) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 12000)   /* 12 秒还没回就先给个说法，别干等 */
   try {
-    const r = await fetch('/api?nation=1' + (force ? '&force=1&_=' + Date.now() : ''), { cache: 'no-store', signal: ctl.signal })
+    /* 气温层只要当前场（frames=0）；降雨/降雪/云量要时间轴，且只取这一层的 12 帧
+       （服务端 ?anim= 会把其余场剥掉，响应体 28KB 而不是 200KB） */
+    const want = isAnim() ? layer.value : ''
+    const qs = want ? '&anim=' + want : '&frames=0'
+    const r = await fetch('/api?nation=1' + qs + (force ? '&force=1&_=' + Date.now() : ''), { cache: 'no-store', signal: ctl.signal })
     const d = await r.json()
     if (d && d.code === '200') {
       data.value = d
+      dataAnim = isAnim() ? layer.value : ''
       stale.value = !!d.stale
       paint()
       if (d.stale && !staleTimer) {
@@ -158,19 +175,40 @@ async function load(force, silent) {
 
 /* ---------- 画热力 ---------- */
 /* 按国界裁一刀：只有国土范围内保留颜色，境外和海上不再露出一块方形的热力 */
+/* 画布上第 i 列画在像素中心 (i+0.5)/cols，而格点在 lon0 + i*step；
+   要让两者重合，贴图范围只能是「格心向四周外扩半格」的盒子。
+   以前 boundsOf 用 lon0..lon0+step*(cols-1)，等于把首列当最左沿，
+   整层向内缩半格：中心准、越靠边偏得越多（最东最西差 1.2°≈109km），
+   而且和点击取值 atPoint() 用的格点坐标系对不上。 */
+function boxOf(g) {
+  const d = (g.step || 2.5) / 2
+  return {
+    west: g.lon0 - d,
+    east: g.lon0 + (g.cols - 1) * g.step + d,
+    south: g.latMin - d,
+    north: g.lat0 + d,
+  }
+}
+
 function clipToBorder(ctx, W, H, g) {
   const rings = BORDER && BORDER.rings
   if (!rings || !rings.length) return
-  const spanLon = g.step * (g.cols - 1)
-  const spanLat = g.step * (g.rows - 1)
+  const b = boxOf(g)
+  const spanLon = b.east - b.west || 1
+  /* 纵向必须和热力用同一套「墨卡托线性」：图片是线性铺在投影平面上的，
+     这里若按纬度线性算，越往高纬裁得越靠北（42°N 差了 1.2°，整条国界线被抬起来） */
+  const yN = mercY(b.north)
+  const yS = mercY(b.south)
+  const spanY = yN - yS || 1          /* 注意取 yN-yS：墨卡托 y 随纬度增大，这个差是正数 */
   try {
     ctx.save()
     ctx.globalCompositeOperation = 'destination-in'
     ctx.beginPath()
     for (const ring of rings) {
       for (let i = 0; i < ring.length; i++) {
-        const x = ((ring[i][0] - g.lon0) / spanLon) * W
-        const y = ((g.lat0 - ring[i][1]) / spanLat) * H
+        const x = ((ring[i][0] - b.west) / spanLon) * W
+        const y = ((yN - mercY(ring[i][1])) / spanY) * H
+        /* y: 纬度越靠北越接近 0，与逐像素采样的行序一致 */
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
@@ -179,49 +217,94 @@ function clipToBorder(ctx, W, H, g) {
     ctx.fillStyle = '#fff'
     ctx.fill()
     ctx.restore()
-  } catch (e) { /* 遮罩失败就退回不裁剪 */ }
+  } catch (e) {
+    /* 裁剪没跑成不该悄无声息地变成「看起来就是这样」，留一条痕 */
+    console.warn('[nation-map] 国界裁剪失败，本次退回不裁剪', e)
+  }
 }
+/* 墨卡托 y：Leaflet 的 imageOverlay 把图片线性铺在「投影平面」上，
+   而我们的行是按纬度等距排的 —— 两者在高纬会差出 2 度。
+   所以不再用 canvas 放大做插值，改成逐像素反算经纬度再双线性采样格点：
+   这样画出来的位置是地理正确的，也正好和点击取值共用同一套采样。 */
+const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+const invMerc = (y) => ((2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180) / Math.PI
+
+function sampleAt(vals, g, lon, lat) {
+  const fi = (lon - g.lon0) / g.step
+  const fj = (g.lat0 - lat) / g.step
+  if (fi < -1 || fj < -1 || fi > g.cols || fj > g.rows) return null
+  const i0 = Math.floor(fi)
+  const j0 = Math.floor(fj)
+  const tx = fi - i0
+  const ty = fj - j0
+  let sum = 0
+  let wt = 0
+  for (let dj = 0; dj <= 1; dj++) {
+    for (let di = 0; di <= 1; di++) {
+      const i = i0 + di
+      const j = j0 + dj
+      if (i < 0 || j < 0 || i >= g.cols || j >= g.rows) continue
+      const v = vals[j * g.cols + i]
+      if (v == null || !isFinite(v)) continue
+      const w = (di ? tx : 1 - tx) * (dj ? ty : 1 - ty)
+      if (w <= 0) continue
+      sum += v * w
+      wt += w
+    }
+  }
+  return wt > 0 ? sum / wt : null
+}
+
 function fillToCanvas(key, g) {
   /* 降雪看「今日累计」，当前时刻那一格几乎永远是 0 */
   const vals = (key === 'snow' && g.snowDay ? g.snowDay : g[key]) || []
+  const b = boxOf(g)
+  const W = g.cols * 28
+  const H = g.rows * 28
   const cv = document.createElement('canvas')
-  cv.width = g.cols
-  cv.height = g.rows
+  cv.width = W
+  cv.height = H
   const ctx = cv.getContext('2d')
-  const img = ctx.createImageData(g.cols, g.rows)
-  for (let i = 0; i < g.cols * g.rows; i++) {
-    const c = rgbaOf(key, vals[i])
-    /* 最外一圈淡出，避免热力层出现生硬的正方形边界 */
-    const r = Math.floor(i / g.cols)
-    const col = i % g.cols
-    const edge = Math.min(r, col, g.rows - 1 - r, g.cols - 1 - col)
-    const fade = edge === 0 ? 0.3 : 1
-    img.data[i * 4] = c[0]
-    img.data[i * 4 + 1] = c[1]
-    img.data[i * 4 + 2] = c[2]
-    img.data[i * 4 + 3] = Math.round(c[3] * fade)
+  const img = ctx.createImageData(W, H)
+
+  /* 行/列坐标先算好：逐像素调 Math.log 太贵，700×420 会明显拖住主线程 */
+  const yN = mercY(b.north)
+  const yS = mercY(b.south)
+  const lats = new Float64Array(H)
+  for (let py = 0; py < H; py++) lats[py] = invMerc(yN + ((py + 0.5) / H) * (yS - yN))
+  const lons = new Float64Array(W)
+  for (let px = 0; px < W; px++) lons[px] = b.west + ((px + 0.5) / W) * (b.east - b.west)
+
+  for (let py = 0; py < H; py++) {
+    const rowBase = py * W * 4
+    for (let px = 0; px < W; px++) {
+      const c = rgbaOf(key, sampleAt(vals, g, lons[px], lats[py]))
+      const o = rowBase + px * 4
+      img.data[o] = c[0]
+      img.data[o + 1] = c[1]
+      img.data[o + 2] = c[2]
+      img.data[o + 3] = c[3]
+    }
   }
   ctx.putImageData(img, 0, 0)
-
-  /* 放大时开平滑，等价于双线性插值，避免一格一格的马赛克 */
-  const big = document.createElement('canvas')
-  big.width = g.cols * 28
-  big.height = g.rows * 28
-  const bctx = big.getContext('2d')
-  bctx.imageSmoothingEnabled = true
-  bctx.imageSmoothingQuality = 'high'
-  bctx.drawImage(cv, 0, 0, big.width, big.height)
-  clipToBorder(bctx, big.width, big.height, g)
-  return big.toDataURL('image/png')
+  clipToBorder(ctx, W, H, g)
+  return cv.toDataURL('image/png')
 }
 
 function boundsOf(g) {
-  return [[g.latMin, g.lon0], [g.lat0, g.lon0 + g.step * (g.cols - 1)]]
+  const b = boxOf(g)
+  return [[b.south, b.west], [b.north, b.east]]
 }
 
 function paint() {
   if (!map || !L || !data.value) return
   const g = data.value
+  /* 降雨/降雪/云量：有时间轴就播时间轴，没有帧数据（老缓存）才退回静态一张 */
+  if (isAnim() && animStart(g)) {
+    if (overlay) { map.removeLayer(overlay); overlay = null }
+    return
+  }
+  animStop()
   const url = fillToCanvas(layer.value, g)
   if (overlay) { map.removeLayer(overlay); overlay = null }
   const baseOp = LAYERS[layer.value].op
@@ -231,6 +314,178 @@ function paint() {
     className: 'nation-heat',
     zIndex: 300,
   }).addTo(map)
+}
+
+
+/* ---------- 时间轴动画层 ----------
+   MSN 那张降水图「会动」，靠的不是往地上撒雨滴，而是把逐时（雷达/预报）场
+   一帧帧播出来：雨区自己移动、加强、减弱。我们手里是 2.5° 的模型场，也只有
+   这条路线是诚实的——12 帧逐时场交叉淡入淡出，粒子那套假雨丝全部撤掉。
+   换帧只做一次 putImageData（560×414 约 23 万像素），淡入淡出交给 CSS 过渡，
+   主线程每 1.2 秒才动一下，比逐帧 rAF 画粒子省得多。 */
+const ANIM_KINDS = { rain: 'precip', snow: 'snow', cloud: 'cloud' }
+const ANIM_STEP = 1200      /* 每帧停留，12 帧一圈约 14 秒 */
+const ANIM_OP = { rain: 0.95, snow: 0.95, cloud: 0.62 }
+let anim = null
+let dataAnim = ''           /* 当前 data 里的帧是给哪一层的；'' = 没有帧 */
+let animReduced = false
+try { animReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) } catch (e) { animReduced = false }
+
+const isAnim = () => !!ANIM_KINDS[layer.value]
+
+/* 逐时帧里各层对应的场：降雨用 precip（mm/h，雨雪合计），降雪用 snowfall，云量用 cloud_cover */
+function animFrames(g) {
+  const key = ANIM_KINDS[layer.value]
+  const fr = (g && g.frames) || []
+  const out = []
+  for (const f of fr) { const v = f && f[key]; if (v) out.push(v) }
+  return out
+}
+
+/* 国界掩膜（和静态热力同一套盒子和同一套墨卡托映射，否则边缘对不上） */
+function animMask(g, W, H) {
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = H
+  const x = c.getContext('2d')
+  x.fillStyle = '#fff'
+  x.fillRect(0, 0, W, H)
+  clipToBorder(x, W, H, g)
+  return c
+}
+
+/* 经纬度查找表按尺寸缓存：换帧时只走 sampleAt，不再每次重算 log/tan */
+let animTbl = null
+function animTables(g, W, H) {
+  if (animTbl && animTbl.W === W && animTbl.H === H && animTbl.g === g) return animTbl
+  const b = boxOf(g)
+  const yN = mercY(b.north)
+  const yS = mercY(b.south)
+  const lats = new Float64Array(H)
+  const lons = new Float64Array(W)
+  for (let py = 0; py < H; py++) lats[py] = invMerc(yN + ((py + 0.5) / H) * (yS - yN))
+  for (let px = 0; px < W; px++) lons[px] = b.west + ((px + 0.5) / W) * (b.east - b.west)
+  animTbl = { W, H, g, lats, lons }
+  return animTbl
+}
+
+function animDraw(cv, vals, W, H, tbl, mask) {
+  const ctx = cv.getContext('2d')
+  const img = ctx.createImageData(W, H)
+  const d = img.data
+  const lats = tbl.lats
+  const lons = tbl.lons
+  const g = tbl.g
+  for (let py = 0; py < H; py++) {
+    const lat = lats[py]
+    const rowBase = py * W * 4
+    for (let px = 0; px < W; px++) {
+      const c = rgbaOf(layer.value, sampleAt(vals, g, lons[px], lat))
+      const o = rowBase + px * 4
+      d[o] = c[0]
+      d[o + 1] = c[1]
+      d[o + 2] = c[2]
+      d[o + 3] = c[3]
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  ctx.save()
+  ctx.globalCompositeOperation = 'destination-in'
+  ctx.drawImage(mask, 0, 0)
+  ctx.restore()
+}
+
+/* 画布本身按容器像素摆：整片热力在墨卡托平面里是矩形，换算两个角就够 */
+function animPlace() {
+  if (!anim || !map) return
+  const b = boxOf(anim.g)
+  /* 用 layer 坐标、挂进 overlayPane：pane 是 Leaflet 自己的一套叠加层，
+     z-index 400 在底图之上、城标之下；换成 map 容器的 containerPoint 会被
+     .leaflet-map-pane(z-index 400) 整层盖住，画了也看不见 */
+  const p1 = map.latLngToLayerPoint([b.north, b.west])
+  const p2 = map.latLngToLayerPoint([b.south, b.east])
+  const w = Math.max(1, Math.round(p2.x - p1.x))
+  const h = Math.max(1, Math.round(p2.y - p1.y))
+  for (const cv of anim.cvs) {
+    cv.style.left = Math.round(p1.x) + 'px'
+    cv.style.top = Math.round(p1.y) + 'px'
+    cv.style.width = w + 'px'
+    cv.style.height = h + 'px'
+  }
+}
+
+function animOpacity() {
+  if (!anim) return 0
+  const z = map ? map.getZoom() : 4
+  return anim.baseOp * (z >= 6 ? 0.62 : 1)
+}
+
+function animTime(k) {
+  if (!anim || !anim.label) return
+  const hs = (anim.g && anim.g.hours) || []
+  const iso = hs[k]
+  if (!iso) { anim.label.textContent = ''; return }
+  /* hours 是 UTC 的 "2026-12-12T17:00"（无 Z），直接 new Date 会被当成本地时间，
+     整条时间轴会偏 8 小时；补个 Z 再按本地显示 */
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z')
+  const hh = String(d.getHours()).padStart(2, '0')
+  anim.label.textContent = `预报 ${d.getMonth() + 1}月${d.getDate()}日 ${hh}:00`
+}
+
+function animNext() {
+  const a = anim
+  if (!a || document.hidden) return
+  const n = a.frames.length
+  if (n < 2) return
+  a.idx = (a.idx + 1) % n
+  const back = 1 - a.front
+  const cv = a.cvs[back]
+  animDraw(cv, a.frames[a.idx], a.W, a.H, a.tbl, a.mask)
+  animPlace()
+  cv.style.opacity = String(animOpacity())
+  a.cvs[a.front].style.opacity = '0'
+  a.front = back
+  animTime(a.idx)
+}
+
+function animStart(g) {
+  const frames = animFrames(g)
+  if (!frames.length) return false
+  if (anim && anim.g === g && anim.kind === layer.value) { animPlace(); return true }
+  animStop()
+  const W = 560
+  const H = 414
+  const cont = map.getPane('overlayPane') || map.getContainer()
+  const cvs = []
+  for (let i = 0; i < 2; i++) {
+    const c = document.createElement('canvas')
+    c.className = 'nation-anim'
+    c.width = W
+    c.height = H
+    c.style.opacity = '0'
+    cont.appendChild(c)
+    cvs.push(c)
+  }
+  const label = document.createElement('div')
+  label.className = 'nation-anim-time'
+  map.getContainer().appendChild(label)
+  const mask = animMask(g, W, H)
+  const tbl = animTables(g, W, H)
+  anim = { cvs, label, W, H, mask, tbl, frames, g, idx: 0, front: 0, timer: 0, kind: layer.value, baseOp: ANIM_OP[layer.value] || 0.9 }
+  animDraw(cvs[0], frames[0], W, H, tbl, mask)
+  animPlace()
+  cvs[0].style.opacity = String(animOpacity())
+  animTime(0)
+  if (!animReduced && frames.length > 1) anim.timer = setInterval(animNext, ANIM_STEP)
+  return true
+}
+
+function animStop() {
+  if (!anim) return
+  if (anim.timer) clearInterval(anim.timer)
+  for (const c of anim.cvs) if (c.parentNode) c.parentNode.removeChild(c)
+  if (anim.label && anim.label.parentNode) anim.label.parentNode.removeChild(anim.label)
+  anim = null
 }
 
 /* ---------- 地图 ---------- */
@@ -369,12 +624,17 @@ async function initMap() {
     },
   })
   new LocateCtl().addTo(map)
+
+  /* 时间轴画布按容器像素摆放：平移/缩放都得跟着挪，否则会从省份上「漂走」 */
+  map.on('move zoom zoomend resize viewreset', animPlace)
 }
 
 /* 放大到省级视角后，格点已经铺满整屏，把热力压淡一点，让地名和边界看得清 */
 function softenHeat() {
-  if (!overlay || !map) return
+  if (!map) return
   const z = map.getZoom()
+  if (anim) { for (const c of anim.cvs) if (c.style.opacity !== '0') c.style.opacity = String(animOpacity()) ; return }
+  if (!overlay) return
   const base = LAYERS[layer.value].op
   overlay.setOpacity(z >= 6 ? base * 0.62 : base)
 }
@@ -405,15 +665,13 @@ async function atPoint(rawLat, rawLng) {
     temp: null, rain: null, snow: null, cloud: null,
   }
   if (g) {
-    const r = Math.round((g.lat0 - lat) / g.step)
-    const c = Math.round((lng - g.lon0) / g.step)
-    if (r >= 0 && r < g.rows && c >= 0 && c < g.cols) {
-      const at = r * g.cols + c
-      p.temp = g.temp[at]
-      p.rain = g.rain ? g.rain[at] : g.precip[at]
-      p.snow = g.snowDay ? g.snowDay[at] : (g.snow ? g.snow[at] : null)
-      p.cloud = g.cloud[at]
-    }
+    /* 和渲染同源：都是对格点做双线性采样，画面上这块颜色是什么，弹出来就是什么。
+       以前这里取最近格点，而画面是插值色，同一个位置能差出一格（约 1℃） */
+    const round1 = (v) => (v == null ? null : Math.round(v * 10) / 10)
+    p.temp = round1(sampleAt(g.temp, g, lng, lat))
+    p.rain = round1(sampleAt(g.rain || g.precip, g, lng, lat))
+    p.snow = round1(sampleAt(g.snowDay || g.snow, g, lng, lat))
+    p.cloud = round1(sampleAt(g.cloud, g, lng, lat))
   }
   probe.value = p
   try {
@@ -503,6 +761,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  animStop()
   if (map) { map.off(); map.remove(); map = null }
   overlay = null
   cityLayer = null
@@ -511,7 +770,11 @@ onBeforeUnmount(() => {
   if (staleTimer) clearTimeout(staleTimer)
 })
 
-watch(layer, () => { paint() })
+watch(layer, () => {
+  const want = isAnim() ? layer.value : ''
+  if (want !== dataAnim) load()
+  else paint()
+})
 </script>
 
 <template>
@@ -543,7 +806,7 @@ watch(layer, () => { paint() })
       <div v-if="data" class="nation-legend">
         <span>{{ LAYERS[layer].name }}（{{ unit }}）</span>
         <div class="lg-bar" :style="{ background: legendCss }"></div>
-        <div class="lg-ax"><span>{{ legendMin }}</span><span>{{ legendMax }}</span></div>
+        <div class="lg-ax"><span v-for="s in stops" :key="s">{{ s }}</span></div>
       </div>
 
       <div v-if="probe" class="nation-probe">

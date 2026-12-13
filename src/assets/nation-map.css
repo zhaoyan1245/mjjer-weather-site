@@ -33,7 +33,15 @@
   background:rgba(8,20,34,.72);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);
   font-size:10.5px;color:rgba(255,255,255,.85);min-width:150px}
 .nation-legend .lg-bar{height:8px;border-radius:4px;margin:5px 0 3px}
-.nation-legend .lg-ax{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;opacity:.7}
+.nation-legend .lg-ax{display:flex;justify-content:space-between;gap:3px;font-variant-numeric:tabular-nums;
+  opacity:.7;font-size:9.5px;letter-spacing:-.2px;white-space:nowrap}
+
+/* 雨雪云动画层：盖在热力之上、图例与探测卡之下，不吃点击事件 */
+.nation-map .nation-anim{position:absolute;left:0;top:0;pointer-events:none;
+  transition:opacity .72s linear;will-change:opacity}
+.nation-map .nation-anim-time{position:absolute;right:10px;top:10px;z-index:420;padding:3px 8px;
+  border-radius:20px;background:rgba(12,22,36,.62);color:#cfe4ff;font-size:11px;letter-spacing:.4px;
+  pointer-events:none;backdrop-filter:blur(4px)}
 
 /* 点击探测卡 */
 .nation-probe{position:absolute;right:12px;bottom:124px;z-index:430;padding:10px 12px;border-radius:12px;

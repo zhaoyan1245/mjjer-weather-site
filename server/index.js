@@ -27,6 +27,7 @@ const V = require('./visit');
 const RV = require('./recent');
 /* 用量记账：天地图瓦片数由前端上报进来（/api?tilehit=1），后台看板直接读同一份 */
 const U = require('./usage');
+const RD = require('./radar');
 
 const PORT = parseInt(process.env.PORT || '80', 10);
 const STATIC = process.env.STATIC_DIR || path.join(__dirname, 'public');
@@ -280,8 +281,22 @@ async function handleApi(req, res, q, rawQS) {
         retry: 1,
       }, 503);
     }
+    const out = Object.assign({ code: '200' }, g)
+    /* 地图页只要当前场：帧数据（12 帧 × 375 点 × 3 场）占响应体 84%，按需再要 */
+    if (String(q.frames || '') === '0') { delete out.frames; delete out.hours; }
+    /* 全国图的时间轴动画一次只播一层：把 12 帧瘦成只要这一个场，
+       响应体从 200KB 掉到 20KB 出头，别让地球另一头的气温场白占带宽 */
+    const anim = String(q.anim || '')
+    if (anim && out.frames) {
+      const keep = anim === 'rain' ? 'precip' : anim === 'snow' ? 'snow' : anim === 'cloud' ? 'cloud' : ''
+      if (keep) {
+        out.frames = out.frames.map((f) => ({ [keep]: f[keep] || null }))
+        out.anim = keep
+      }
+    }
+    out.ttl = NA.TTL              /* 让前端文案跟着真实缓存周期（4h15m）走 */
     const cc = g.stale ? 'public, max-age=60' : 'public, max-age=600';
-    return json(res, Object.assign({ code: '200' }, g), 200, { 'Cache-Control': cc });
+    return json(res, out, 200, { 'Cache-Control': cc });
   }
 
   /* ---- 逆查行政区：全国图上点一个点，反查所在县（输入 GCJ-02，返回 WGS-84 坐标） ---- */
@@ -294,6 +309,11 @@ async function handleApi(req, res, q, rawQS) {
       rows: g.rows, cols: g.cols, step: g.step,
       lat0: g.lat0, latMin: g.latMin, lon0: g.lon0,
       temp: g.temp, precip: g.precip, wind: g.wind || null,
+      /* 和 frames 里的 snowfall 同源（都是 cm/h）；原先用 snowDay（日累计）量纲对不上，
+         云量用 || 会把真实的 0 变成 null，晴空判不出来 */
+      snow: g.snow ?? null, cloud: g.cloud ?? null,
+      /* 动画帧：hours 为 UTC 秒级时刻，frames[h]={temp,precip,wind}。老缓存没有这两项，前端自动退回单帧 */
+      hours: g.hours || null, frames: g.frames || null,
       ok: g.ok, total: g.total, t: g.t, stale: !!g.stale,
     }, 200, { 'Cache-Control': 'public, max-age=600' });
   }
@@ -841,6 +861,14 @@ const server = http.createServer((req, res) => {
       if (e) return send(res, 404, 'not found');
       send(res, 200, buf, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     });
+  }
+
+  /* 雷达瓦片反代：国内直连 rainviewer 是德国单点，实测握手 0.4~2.2s，
+     走香港这一跳 + 本地缓存能明显缩短首片时间，也省掉跨帧重复下载 */
+  if (pathname.startsWith('/rt/')) {
+    try { return RD.handle(req, res, pathname) } catch (e) {
+      res.writeHead(500); return res.end('');
+    }
   }
 
   /* 旧 PHP 入口已下线：明确告知迁移，绝不再返回任何业务数据 */
