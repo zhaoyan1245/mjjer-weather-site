@@ -35,7 +35,7 @@ services:
     env_file:
       - .env
     ports:
-      - "127.0.0.1:18081:80"
+      - "127.0.0.1:8081:80"
     # 数据走 Docker 命名卷：既不在宿主机路径上，也不会因为重建容器被抹掉。
     # 迁移时 `docker save weather-node:22py` + 导出这个卷即可，宿主机不需要任何目录。
     volumes:

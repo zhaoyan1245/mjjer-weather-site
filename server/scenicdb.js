@@ -52,9 +52,14 @@ function checked(row) {
   /* 重名景区用「名字|省份」当 key，先查精确键，再退回老的单名键 */
   const all = patches();
   const pt = all[o.name + '|' + (o.province || '')] || all[o.name];
-  if (pt && isFinite(Number(pt.lon)) && isFinite(Number(pt.lat))) {
-    o.lon = Number(pt.lon);
-    o.lat = Number(pt.lat);
+  /* 坐标与海拔要能分开补：龙虎山、崀山这种「坐标本来就在景区里、只是海拔取了
+     山脚值」的条目，只填 elev 就该生效。老逻辑要求 lon/lat 同时存在才应用，
+     于是这类补丁静默失效（2026-12 实测踩到）。 */
+  if (pt) {
+    if (isFinite(Number(pt.lon)) && isFinite(Number(pt.lat))) {
+      o.lon = Number(pt.lon);
+      o.lat = Number(pt.lat);
+    }
     if (Number(pt.elev) > 0) o.elev = Number(pt.elev);
     o.patched = 1;
   }

@@ -171,4 +171,4 @@ function count() {
   return load().length;
 }
 
-module.exports = { nearest, byAdcode, byCity, count, gcjToWgs, load };
+module.exports = { nearest, byAdcode, byCity, count, gcjToWgs, load, dist2 };

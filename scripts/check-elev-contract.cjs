@@ -17,7 +17,7 @@
  * 用法：
  *   node scripts/check-elev-contract.js            # 5 座山全跑
  *   node scripts/check-elev-contract.js --quick    # 只跑三清山
- *   node scripts/check-elev-contract.js --base=http://127.0.0.1:18081
+ *   node scripts/check-elev-contract.js --base=http://127.0.0.1:8081
  */
 
 const fs = require('fs');
@@ -237,6 +237,18 @@ async function checkSpots() {
   }
 }
 
+/* 雁荡山：全库原生 elev=492（某山谷点），主峰百岗尖 1108m。
+   精修表若不生效，山顶温度会偏高 4~5℃，所以单独钉一条。 */
+async function checkYandang() {
+  const base = q({ name: '雁荡山风景名胜区', lat: 28.3731, lon: 121.0803, elev: 1108 });
+  const j = await getJson(`${BASE}/api?landscape=1&${base}`).catch(() => null);
+  const s = (j && j.scenic) || {};
+  const ev = s.elevs || {};
+  ok(String(s.name || '').includes('雁荡'), '雁荡山 · 命中精修条目（实际 ' + (s.name || '-') + '）');
+  ok(Math.abs(Number(ev.summit) - 1108) <= 20, '雁荡山 · 主峰 1108±20m（实际 ' + ev.summit + '）');
+  ok(Number(ev.summit) - Number(ev.footElev || ev.low || 0) > 800, '雁荡山 · 主峰与山脚落差 >800m（实际 ' + ev.summit + '/' + (ev.footElev || ev.low) + '）');
+}
+
 async function main() {
   const list = QUICK ? PICK.slice(0, 1) : PICK;
   console.log(`[elev-contract] ${BASE} · ${list.join(' / ')}`);
@@ -247,6 +259,7 @@ async function main() {
       fail.push(`${n} · 请求失败：${e.message}`);
     }
   }
+  try { await checkYandang(); } catch (e) { fail.push('雁荡山 · 请求失败：' + e.message); }
   if (!QUICK) {
     try { await checkSpots(); } catch (e) { fail.push('子景点归属 · 请求失败：' + e.message); }
   }

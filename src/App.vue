@@ -224,7 +224,7 @@ function stateQS(st) {
   if (st.view === 'nation') q.set('v', 'nation')
   if (st.depth) q.set('d', String(st.depth))
   if (st.kw) q.set('kw', st.kw)
-  if (st.loc) {
+  if (st.loc && locStrOk(st.loc.loc)) {
     q.set('loc', st.loc.loc)
     if (st.loc.name) q.set('name', st.loc.name)
     if (st.loc.hf) q.set('hf', st.loc.hf)
@@ -245,7 +245,23 @@ function pushRoute(st) {
 }
 
 /* 坐标 → 位置描述对象 */
+/* 经纬度是否可用于取天气：必须是有限数、在合法范围内、且不能是 (0,0) 那种空点。
+   以前这里直接 Number(x).toFixed(2)，一旦上游给的是 undefined，
+   就生成 "NaN,31.30" 这种地址栏快照，刷新、分享、最近记录全都带着走。 */
+function okPoint(lon, lat) {
+  const lo = Number(lon), la = Number(lat)
+  if (!isFinite(lo) || !isFinite(la)) return false
+  if (Math.abs(la) > 90 || Math.abs(lo) > 180) return false
+  if (la === 0 && lo === 0) return false
+  return true
+}
+function locStrOk(s) {
+  const p = String(s || '').split(',')
+  return p.length === 2 && okPoint(p[0], p[1])
+}
+
 function locOf(lon, lat) {
+  if (!okPoint(lon, lat)) return null
   const lo = Number(lon).toFixed(2), la = Number(lat).toFixed(2)
   return { loc: lo + ',' + la, lat: la, lon: lo, hf: '', name: '', scenic: false }
 }
@@ -502,8 +518,10 @@ function pickSpot(sp) {
   if (lastLoc && lastLoc.scenic && (!lastLoc.scenicName || lastLoc.scenicName === lastLoc.name)) {
     scenicRoot = Object.assign({}, lastLoc)
   }
-  const lon = Number(sp.lon).toFixed(2)
-  const lat = Number(sp.lat).toFixed(2)
+  /* 坐标缺项时不能 toFixed——会得到 "NaN"，写进 URL 就再也点不回去了 */
+  const pt = locOf(sp.lon, sp.lat)
+  if (!pt) return
+  const lon = pt.lon, lat = pt.lat
   /* 华风点位原本就能覆盖整个景区，切景点时沿用，才能走“点位实测 + 海拔差”的订正 */
   const hfKey = (lastLoc && lastLoc.hf) ||
                 (landscape.value && landscape.value.scenic && landscape.value.scenic.hf) || ''
@@ -545,6 +563,8 @@ function pickTier(key, elev) {
   const sc = landscape.value && landscape.value.scenic
   if (!sc || !(Number(elev) > 0)) return
   tierKey.value = String(key || '')
+  const pt = locOf(sc.lon, sc.lat)
+  if (!pt) return
   tierPending.value = true
   /* 兜底：请求半路失败（getWeather 先挂）时 loadLandscape 不会跑，
      待定态就会一直扫光。12 秒后无条件收掉，宁可少个过渡也不能卡在那 */
@@ -553,8 +573,7 @@ function pickTier(key, elev) {
   /* 档位写回当前 URL（replace 不新增历史）：不写的话刷新/分享会退回进景区时那一档，
      实测点完山脚、URL 里还是 elev=1860 */
   syncRouteElev(Number(elev))
-  const lon = Number(sc.lon).toFixed(2)
-  const lat = Number(sc.lat).toFixed(2)
+  const lon = pt.lon, lat = pt.lat
   const name = sc.scenic || sc.name || ''
   const loc = {
     loc: lon + ',' + lat, lat: lat, lon: lon, hf: sc.hf || '',
@@ -572,8 +591,9 @@ function backToScenic() {
   const name = sc.scenic || sc.name || ''
   let root = scenicRoot
   if (!root) {
-    const lon = Number(sc.lon).toFixed(2)
-    const lat = Number(sc.lat).toFixed(2)
+    const pt = locOf(sc.lon, sc.lat)
+    if (!pt) return
+    const lon = pt.lon, lat = pt.lat
     root = { loc: lon + ',' + lat, lat: lat, lon: lon, hf: sc.hf || '', name: name,
              scenic: true, scenicName: name, elev: sc.baseElev || sc.elev || 0 }
   }
@@ -709,6 +729,7 @@ function refineGps(home) {
         // 用户已经切走（进了搜索页或别的城市）就别抢他的画面
         if (lastLoc !== homeLoc || canBack.value) return
         const next = locOf(lon, lat)
+        if (!next) return
         homeLoc = next
         locTip.value = '定位已精修，正在刷新…'
         load(next)
@@ -719,39 +740,23 @@ function refineGps(home) {
   } catch (e) { clearTimeout(timer); stop() }
 }
 
-/* IP 定位：浏览器直连公共服务，拿不到就换下一家；只用它给个大概城市 */
+/* IP 定位：只问自家后端，绝不把浏览器直连到境外 IP 库——ip-api/ipwho/ipapi.co 这些域名
+   在国内经常打不开（还会把访客 IP 白送出去），真连上也是慢几秒的转圈。
+   第一次拿不到就隔 700ms 再问一次自家接口（换缓存键，避免读到同一个空结果）。 */
 async function ipPos(hd) {
-  /* 先问自己的后端：跨境那些免费 IP 库在国内经常直连不通，服务端会依次试三家并缓存 6 小时 */
-  try {
-    const ctl = new AbortController()
-    const tid = setTimeout(() => ctl.abort(), 4500)
-    const j = await getIpGeo(ctl.signal, hd)
-    clearTimeout(tid)
-    const lat = Number(j && j.lat), lon = Number(j && j.lon)
-    if (isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0) {
-      /* 后端会用区划库把坐标钉到市/县中心，name 就是那里的地名 */
-      return { lat, lon, name: j.name || j.city || '', adcode: j.adcode || '', fixed: !!j.fixed }
-    }
-  } catch (e) { /* 换浏览器直连 */ }
-
-  const apis = [
-    { url: 'https://ipwho.is/?lang=zh-CN', pick: j => ({ lat: j.latitude, lon: j.longitude }) },
-    { url: 'https://ipapi.co/json/',        pick: j => ({ lat: j.latitude, lon: j.longitude }) },
-  ]
-  for (const a of apis) {
+  for (let i = 0; i < 2; i++) {
     try {
       const ctl = new AbortController()
-      const tid = setTimeout(() => ctl.abort(), 3500)
-      const r = await fetch(a.url, { signal: ctl.signal })
+      const tid = setTimeout(() => ctl.abort(), i === 0 ? 4500 : 5000)
+      const j = await getIpGeo(ctl.signal, hd, i > 0)
       clearTimeout(tid)
-      if (!r.ok) continue
-      const j = await r.json()
-      const p = a.pick(j)
-      const lat = Number(p.lat), lon = Number(p.lon)
-      if (isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
-        return { lat: lat, lon: lon }
+      const lat = Number(j && j.lat), lon = Number(j && j.lon)
+      if (isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0) {
+        /* 后端会用区划库把坐标钉到市/县中心，name 就是那里的地名 */
+        return { lat, lon, name: j.name || j.city || '', adcode: j.adcode || '', fixed: !!j.fixed }
       }
-    } catch (e) { /* 换下一家 */ }
+    } catch (e) { /* 第二轮再试；两轮都失败就交给北京兜底 */ }
+    if (i === 0) await new Promise((r) => setTimeout(r, 700))
   }
   return null
 }
@@ -772,21 +777,26 @@ async function locate(hd) {
   } catch (e) { /* 老浏览器没有 permissions API，照常尝试 */ }
   try {
     const p = await gpsPos(6000)
+    /* 有的浏览器/系统在“定位已授权但拿不到真实坐标”时会回一个缺项或 null 的 coords，
+       直接 toFixed 就会变成 NaN 写进地址栏，所以这一步必须自己验一遍 */
+    const hp = locOf(p.coords.longitude, p.coords.latitude)
+    if (!hp) throw new Error('bad-coords')
     locMode.value = 'gps'
-    homeLoc = locOf(p.coords.longitude, p.coords.latitude)
+    homeLoc = hp
     locTip.value = '正在获取天气…'
     load(homeLoc)
     refineGps({ lat: Number(p.coords.latitude), lon: Number(p.coords.longitude) })
     return
-  } catch (e) { /* 拒绝授权 / 超时 / 无 GPS，继续降级 */ }
+  } catch (e) { /* 拒绝授权 / 超时 / 无 GPS / 坐标缺项，继续降级 */ }
 
   /* 第二级：IP 定位。先走自己服务器（国内可达），再试浏览器直连 */
   locTip.value = '定位未响应，改用网络定位…'
   try {
     const ip = await ipPos(hd)
-    if (ip) {
+    const hp = ip ? locOf(ip.lon, ip.lat) : null
+    if (hp) {
       locMode.value = 'ip'
-      homeLoc = locOf(ip.lon, ip.lat)
+      homeLoc = hp
       /* 网络定位只到城市一级，明说清楚，别让人以为定位到了自己楼下 */
       locTip.value = ip.name ? ('网络定位到' + ip.name + '，想要更准可点定位按钮') : '正在获取天气…'
       load(homeLoc)
@@ -831,10 +841,9 @@ function closeNation() {
 /* 全国图里点了一个位置：关面板，直接把这一格当定位加载 */
 function pickNation(p) {
   if (!p) return
+  const loc = locOf(p.lon, p.lat)
+  if (!loc) return
   nationOpen.value = false
-  const lon = Number(p.lon).toFixed(2)
-  const lat = Number(p.lat).toFixed(2)
-  const loc = locOf(lon, lat)
   lastLoc = loc
   cityLevel.value = ''
   /* 面包屑最后一层换成具体县名：全国图点哪，标题就落到哪个县 */
@@ -973,9 +982,11 @@ function pick(r) {
   keyword.value = ''
   results.value = []
   searchOpen.value = false
+  const pt = locOf(r.lon, r.lat)
+  if (!pt) { locTip.value = '这个地点暂时没有可用坐标，换个名字再搜一下'; return }
   city.value = r.name
-  const lon = Number(r.lon).toFixed(2)
-  const lat = Number(r.lat).toFixed(2)
+  const lon = pt.lon
+  const lat = pt.lat
   const loc = {
     loc: lon + ',' + lat,
     lat: lat,
@@ -1045,8 +1056,9 @@ async function clearRecentList() {
 function enterNearby(n) {
   if (!n) return
   haptic(6)
-  const lon = Number(n.lon).toFixed(2)
-  const lat = Number(n.lat).toFixed(2)
+  const pt = locOf(n.lon, n.lat)
+  if (!pt) return
+  const lon = pt.lon, lat = pt.lat
   const loc = {
     loc: lon + ',' + lat, lat, lon, hf: '',
     name: n.name, scenic: true, scenicName: n.name,
@@ -1071,6 +1083,9 @@ function distTxt(km) {
 
 /* ---------- 关注地点 ---------- */
 function pickFav(it, opts) {
+  /* 老收藏里可能存过 NaN 坐标：stateQS 虽不会再把它写进地址栏，
+     但直接 load 仍会打一串 BAD_LOCATION 请求，这里挡在最前面 */
+  if (!locStrOk(it && it.loc)) { locTip.value = '这个收藏的坐标已失效，请重新搜索后收藏'; return }
   const loc = { loc: it.loc, lat: it.lat, lon: it.lon, hf: it.hf || '', name: it.name,
                 scenic: !!it.scenic, scenicName: it.scenicName || '', elev: it.elev || 0,
                 level: it.level || '' }
@@ -1384,17 +1399,22 @@ function readURL() {
   let loc = null
   if (locRaw) {
     const parts = locRaw.split(',')
-    loc = {
-      loc: locRaw,
-      lon: Number(parts[0]).toFixed(2),
-      lat: Number(parts[1]).toFixed(2),
-      hf: q.get('hf') || '',
-      name: q.get('name') || '',
-      scenic: q.get('scenic') === '1',
-      elev: Number(q.get('elev') || 0) || 0,
-      level: q.get('lv') || '',
+    /* 老链接里可能带着 NaN：这种点取不到天气，也不能让它继续固化在地址栏。
+       直接当「没有 loc」处理，走一遍正常定位，地址栏会被 replaceState 换成干净链接。 */
+    if (parts.length === 2 && okPoint(parts[0], parts[1])) {
+      loc = {
+        loc: Number(parts[0]).toFixed(2) + ',' + Number(parts[1]).toFixed(2),
+        lon: Number(parts[0]).toFixed(2),
+        lat: Number(parts[1]).toFixed(2),
+        hf: q.get('hf') || '',
+        name: q.get('name') || '',
+        scenic: q.get('scenic') === '1',
+        elev: Number(q.get('elev') || 0) || 0,
+        level: q.get('lv') || '',
+      }
     }
   }
+  if (!loc && !kw) return null
   const view = loc ? 'place' : 'search'
   const name = loc && loc.name ? loc.name : ''
   return { u: u, view: view, depth: depth || 1, kw: kw, loc: loc, trail: name ? ['当前位置', name] : ['当前位置', '搜索'] }

@@ -205,7 +205,8 @@ export const getRecent = () => recentCall('list')
 export const removeRecentRemote = (loc) => recentCall('remove', loc)
 export const clearRecentRemote = () => recentCall('clear')
 
-export const getIpGeo = (signal, hd) => getJSON('?ipgeo=1' + (hd ? '&hd=1' : ''), signal, hd ? 0 : 6 * 3600000)
+export const getIpGeo = (signal, hd, retry) =>
+  getJSON('?ipgeo=1' + (hd ? '&hd=1' : '') + (retry ? '&r=1' : ''), signal, hd ? 0 : 6 * 3600000)
 
 /* 坐标 → 「芜湖 · 无为」这样的区县名，用于收藏与列表补名 */
 export const getLabels = (locs, signal) => {

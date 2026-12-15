@@ -181,11 +181,35 @@ async function search(kw) {
     return true;
   });
 
+  /* 跨源同实体合并：本地条目（精修表/库）与和风 POI 的同一实体变体相距很近时只留本地那条。
+     实测「搜阳明山」会同时给出库里的「阳明山（4A）」与和风 POI 的「阳明山国家森林公园」，
+     两条指向同一个双牌县景区，用户看着像两个地方。只对去掉景区类后缀后名字相同的项生效，
+     并要求 15km 内，避免「天山」和「天山大峡谷」这种跨百里同名前缀被误合。 */
+  const ENT_SFX = /国家级自然保护区|省级自然保护区|国家级风景名胜区|国家风景名胜区|省级风景名胜区|国家森林公园|森林公园|风景名胜区|风景区|旅游景区|旅游区|国家公园|自然保护区|景区/gu;
+  const entBody = (s) => String(s || '').replace(ENT_SFX, '').trim();
+  const kmOf = (a, b) => {
+    const la1 = num(a.lat) * Math.PI / 180, la2 = num(b.lat) * Math.PI / 180;
+    const dla = la2 - la1, dlo = (num(b.lon) - num(a.lon)) * Math.PI / 180;
+    const h = Math.sin(dla / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dlo / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+  };
+  /* 三条来源会重复报同一实体：精修表（local）、A 级库（fromDb）、和风 POI（都无）。
+     按 local > fromDb > 外部排序，同体同地只留权重最高那条。
+     实测：搜梵净山会出现精修「梵净山」+ 库「梵净山旅游区」+ 和风「梵净山国家级自然保护区」三条。 */
+  const srcW = (r) => (r.local ? 0 : r.fromDb ? 1 : 2);
+  const merged = uniq.filter((row) => {
+    if (!(row.kind === 'scenic' || row.kind === 'spot')) return true;
+    const bn = entBody(row.name);
+    if (!bn) return true;
+    const w = srcW(row);
+    return !uniq.some((o) => o !== row && srcW(o) < w && entBody(o.name) === bn && kmOf(o, row) < 15);
+  });
+
   /* 有景点时把城市收窄到 4 条 */
-  let finalList = uniq;
-  if (uniq.some((r) => r.kind === 'scenic')) {
+  let finalList = merged;
+  if (merged.some((r) => r.kind === 'scenic')) {
     let cityN = 0;
-    finalList = uniq.filter((row) => {
+    finalList = merged.filter((row) => {
       if (row.kind !== 'city') return true;
       if (cityN >= 4) return false;
       cityN++;
@@ -194,7 +218,7 @@ async function search(kw) {
   }
 
   /* 本地景区 → 景点 → 城市 */
-  const rank = (r) => (r.local ? 0 : (r.kind === 'scenic' || r.kind === 'spot') ? 1 : 2);
+  const rank = (r) => ((r.local || r.fromDb) ? 0 : (r.kind === 'scenic' || r.kind === 'spot') ? 1 : 2);
   finalList.sort((a, b) => rank(a) - rank(b));
 
   const out = { code: '200', list: finalList };

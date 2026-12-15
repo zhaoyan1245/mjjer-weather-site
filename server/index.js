@@ -541,13 +541,13 @@ async function handleApi(req, res, q, rawQS) {
    */
   if (has(q, 'ipgeo')) {
     const pub = /^(?!10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) && ip !== '::1' ? ip : '';
-    const ck = 'ipgeo5:' + C.md5((pub || 'self') + (has(q, 'hd') ? ':hd' : ''));
+    const ck = 'ipgeo7:' + C.md5((pub || 'self') + (has(q, 'hd') ? ':hd' : ''));
     const hit = C.cacheRead(ck);
     if (hit) return json(res, hit.data);
 
     const norm = (x) => String(x || '').replace(/(市|地区|自治州|盟|县|区)$/, '').trim();
     const [r1, r2, r3] = await Promise.all([
-      C.httpJson(`http://ip-api.com/json/${pub}?lang=zh-CN&fields=status,country,regionName,city,lat,lon,isp`, 2500),
+      C.httpJson(`http://ip-api.com/json/${pub}?lang=zh-CN&fields=status,country,regionName,city,lat,lon,isp`, 1800),
       C.httpJson(`https://ipinfo.io/${pub}/json`, 2500),
       C.httpJson(`https://ipwho.is/${pub}?lang=zh-CN`, 2500),
     ]);
@@ -590,10 +590,28 @@ async function handleApi(req, res, q, rawQS) {
       return json(res, { code: 'FAIL', msg: 'IP 定位不可用' });
     }
 
-    /* 多家不一致且没人拿到 2 票时，优先信 ip-api（国内城市覆盖最好） */
+    /* 多家说法不一致、又没人拿到 2 票时，先看谁「名实相符」：
+       城市名能在全国区划库里定到，且它给的坐标离那座城不超过 100km，就算自洽，信它。
+       以前这条一律信 ip-api，结果 ip-api 把「无为」的坐标丢到泰国北部，
+       名字和坐标分家，页面就报了外国的温度。都不自洽才退回老规则（信 ip-api）。 */
     let best = v.best;
     if (best.length === 1 && cands.length > 1 && v.n > 1) {
-      best = [cands.find((c) => c.src === 'ip-api') || cands[0]];
+      const selfConsistent = (c) => {
+        if (!c.city) return false;
+        try {
+          const g = GEO.byCity(c.city, '');
+          if (!g || !g.wgs) return false;
+          return GEO.dist2(g.wgs.lat, g.wgs.lon, c.lat, c.lon) <= 100;
+        } catch (e) { return false; }
+      };
+      const good = cands.filter(selfConsistent);
+      if (good.length) {
+        /* 自洽的不止一家时，取说同一个地名的那组（相当于重新投票，票少的那组不要） */
+        const grp = good.filter((c) => norm(c.city) === norm(good[0].city));
+        best = grp.length ? grp : [good[0]];
+      } else {
+        best = [cands.find((c) => c.src === 'ip-api') || cands[0]];
+      }
     }
     const city = best.find((c) => c.city) ? best.find((c) => c.city).city : '';
     const region = best[0].region || '';
@@ -619,6 +637,20 @@ async function handleApi(req, res, q, rawQS) {
     }
     if (fine) fix = fine;
     const hdHit = !!fine;
+
+    /* IP 库的常见病：地名说「无为」，坐标却丢在香港机房（运营商跨境出口 + 库字段不同步）。
+       这时 byCity(city, region) 因省份对不上返回 null，坐标原样带出去，
+       页面标题写着「芜湖 · 无为」、温度却是香港的 22℃。名字能在全国区划库里定到、
+       且与原坐标差出 100km 以上，就按名字把坐标钉回去。 */
+    if (!fix && city && /[\u4e00-\u9fa5]{2}/u.test(city)) {
+      try {
+        const g2 = GEO.byCity(city, '');
+        if (g2 && g2.wgs && isFinite(g2.wgs.lat) && isFinite(g2.wgs.lon)) {
+          const d = GEO.dist2(g2.wgs.lat, g2.wgs.lon, lat, lon);
+          if (d > 100) fix = g2;
+        }
+      } catch (e) { /* 兜底失败就维持原坐标 */ }
+    }
 
     if (fix && fix.wgs && isFinite(fix.wgs.lat) && isFinite(fix.wgs.lon)) {
       lat = fix.wgs.lat;
@@ -766,6 +798,16 @@ async function handleApi(req, res, q, rawQS) {
   const location = pick(q, 'location').trim();
   let hfKey = pick(q, 'hf').trim();
   let lon, lat, loc;
+  /* 前端旧版坐标缺项会拼出 "NaN,31.30"：不匹配下面那条正则，就会掉进和风的
+     关键词查询里被当成地名模糊匹配（实测回来一个泰国「楠市」），
+     于是页面标题是芜湖无为、气温却是外国的。
+     只精确拦「逗号坐标里某一段是 NaN」，不能用 /nan/ 子串——
+     否则 Nanjing/Nanning/Nantong 这类拼音地名会被一起误杀。 */
+  const locSegs = location.split(',');
+  const isNanSeg = (v) => /^nan$/i.test(String(v == null ? '' : v).trim());
+  if (isNanSeg(location) || (locSegs.length === 2 && locSegs.some(isNanSeg))) {
+    return json(res, { code: 'BAD_LOCATION', msg: '位置参数不合法' });
+  }
   if (/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(location)) {
     const p = location.split(',');
     lon = C.rd(parseFloat(p[0]), 2);

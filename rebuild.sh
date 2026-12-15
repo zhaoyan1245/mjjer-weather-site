@@ -14,4 +14,4 @@ docker exec weather-node python3 --version
 docker exec weather-node node --version
 docker exec weather-node /opt/mcp-venv/bin/python -c "import weatherwork_consumer_mcp as m; print('MCP 包', m.__name__, 'OK')"
 echo "[4/4] 站点自检"
-curl -s -o /dev/null -w "站点 %{http_code}\n" http://127.0.0.1:18081/
+curl -s -o /dev/null -w "站点 %{http_code}\n" http://127.0.0.1:8081/

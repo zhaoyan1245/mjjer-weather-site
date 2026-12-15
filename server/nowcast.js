@@ -51,7 +51,7 @@ function durText(min) {
 }
 
 /* ---------------- 降水 ---------------- */
-function precipEvent(m) {
+function precipEvent(m, nowText) {
   if (!m || !Array.isArray(m.minutely) || !m.minutely.length) return null;
 
   const nowMs = Date.now();
@@ -112,9 +112,18 @@ function precipEvent(m) {
   const isSnow = kind === 'snow';
   const word = isSnow ? '雪' : '雨';
   /* 「现在下的是多大的雨」看当前这一格；「等下要下多大」才看峰值 */
-  const name = state === 'now'
+  let name = state === 'now'
     ? levelOf(kind, C.num(items[cur].v))
     : levelOf(kind, peak);
+
+  /* 相态仲裁：实况是地面观测，雨雪相态以实况为准。和风 minutely 在雨雪转换
+     边界常滞后——实况已转雪、分钟级整段还标 rain，条子会和主卡打架。
+     只约束「正在下」这一段；实况没提雨雪相态就不动。 */
+  if (nowText && state === 'now') {
+    const obsSnow = SNOW_WORD.test(nowText), obsRain = RAIN_WORD.test(nowText);
+    if (obsSnow && kind !== 'snow') { kind = 'snow'; name = nowText; }
+    else if (obsRain && kind !== 'rain') { kind = 'rain'; name = levelOf('rain', peak); }
+  }
 
   let text = '';
   let short = '';
@@ -257,7 +266,7 @@ async function run(pl, elev) {
   ]);
 
   let pe = null;
-  try { pe = precipEvent(m); } catch (e) { pe = null; }
+  try { pe = precipEvent(m, now && now.text); } catch (e) { pe = null; }
 
   /* 只有「雨雪这边没话可说」时才去要逐小时，省一次和风调用 */
   let hourly = null;

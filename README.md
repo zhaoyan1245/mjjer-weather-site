@@ -136,7 +136,7 @@ sh rebuild.sh                 # 首次必须跑，compose 里用的是本地镜�
 docker compose up -d
 ```
 
-打开 `http://127.0.0.1:18081` 即可。
+打开 `http://127.0.0.1:8081` 即可。
 
 `rebuild.sh` 做三件事：`docker build` 出新镜像、把旧容器备份改名、起新容器并做一次健康检查。镜像里带 Python 3、pypinyin 和 curl，拼音库、Earthdata 脚本和接口探测都在容器内跑，宿主机不需要装 node 或 python。
 

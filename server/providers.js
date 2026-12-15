@@ -481,6 +481,14 @@ async function arkChat(sys, usr, maxTokens = 700, temp = 0.3, jsonMode = false) 
 /* ===================== 位置解析 ===================== */
 async function parseLoc(raw, latIn, lonIn, hfIn, nameIn, scenicIn) {
   raw = String(raw == null ? '' : raw).trim();
+  /* 前端旧版在坐标缺项时会拼出 "NaN,31.30"：既不是合法坐标、也不能拿去当关键词
+     让和风模糊匹配出一个城市（那正是「芜湖 · 无为」配外国气温的由来）。
+     这类请求直接判无效，让调用方回 400，不要瞎猜。 */
+  /* 只按「整段就是 NaN」精确匹配，避免误伤 Nanjing/Nanning 这类含 nan 字母的拼音地名 */
+  const isNanSeg = (v) => /^nan$/i.test(String(v == null ? '' : v).trim());
+  const rawSegs = raw.split(',');
+  if (isNanSeg(raw) || (rawSegs.length === 2 && rawSegs.some(isNanSeg)) ||
+      isNanSeg(latIn) || isNanSeg(lonIn)) return null;
   let hf = String(hfIn == null ? '' : hfIn).trim();
   if (!/^[0-9]{6,}$/.test(hf)) hf = '';
   const isNumStr = (v) => v !== '' && v != null && isFinite(parseFloat(v));

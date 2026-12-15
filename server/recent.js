@@ -73,8 +73,21 @@ function cookieHeader(vid, req) {
   return `wxvid=${vid}; Path=/; Max-Age=31536000; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
+/* "NaN,31.30" 这种点取不到天气，进了历史就会一直被点回坏链接，所以两头都挡：
+   写入时拒绝，读出存量时也过滤（老数据自然消失） */
+function locOk(s) {
+  const p = String(s || '').split(',');
+  if (p.length !== 2) return false;
+  const lon = Number(p[0]), lat = Number(p[1]);
+  if (!isFinite(lon) || !isFinite(lat)) return false;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return false;
+  if (lon === 0 && lat === 0) return false;
+  return true;
+}
+
 function cleanLoc(loc) {
   if (!loc || !loc.loc || !loc.name) return null;
+  if (!locOk(loc.loc)) return null;
   const name = String(loc.name).slice(0, 40);
   return {
     n: name, l: String(loc.loc),
@@ -87,7 +100,7 @@ function cleanLoc(loc) {
 
 function outList(entry) {
   if (!entry || !Array.isArray(entry.list)) return [];
-  return entry.list.map(x => ({
+  return entry.list.filter(x => x && locOk(x.l)).map(x => ({
     name: x.n, loc: x.l, lat: x.a, lon: x.o,
     scenic: !!x.s, elev: x.e || 0, hf: x.h || '', level: x.v || '', ts: x.t || 0,
   }));
@@ -126,4 +139,4 @@ function clear(vid) {
   return [];
 }
 
-module.exports = { identify, cookieHeader, record, list, remove, clear };
+module.exports = { identify, cookieHeader, record, list, remove, clear, locOk };
